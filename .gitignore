@@ -1,0 +1,9 @@
+weici-teaching/
+新建文件夹/
+node_modules/
+dist/
+.vite/
+test-output/
+*.log
+/screenshots/
+docs/screenshots/*.png

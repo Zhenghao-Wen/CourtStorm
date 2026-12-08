@@ -1,0 +1,33 @@
+{
+  "name": "courtstorm",
+  "private": true,
+  "version": "1.0.0",
+  "description": "CourtStorm — a 5v5 top-down basketball game built with HTML + Three.js + npm",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5178",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5178",
+    "start": "vite --host 127.0.0.1 --port 5178 --open",
+    "test": "npm run build && node tests/e2e.mjs"
+  },
+  "dependencies": {
+    "three": "0.185.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.52.0",
+    "vite": "5.4.19"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "basketball",
+    "threejs",
+    "game",
+    "webgl",
+    "5v5",
+    "mit"
+  ]
+}

@@ -1,0 +1,329 @@
+// ---------------------------------------------------------------------------
+// CourtStorm end-to-end test.
+//
+// Runs entirely in hidden headless Chromium (no desktop windows), against the
+// production Vite build. It boots the game, plays through the tip-off, charge
+// meter, passing, free throws, a quarter break, the final screen and the mobile
+// touch layout, asserting that no runtime errors occur.
+// ---------------------------------------------------------------------------
+import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = 5180;
+const GAME_URL = `http://127.0.0.1:${PORT}/`;
+const OUT = path.join(ROOT, 'test-output');
+
+function chromiumPath() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    path.join(process.env.LOCALAPPDATA || '', 'ms-playwright/chromium-1169/chrome-win/chrome.exe'),
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p));
+}
+
+async function waitForServer(url, tries = 60) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return true;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return false;
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+assert.ok(fs.existsSync(path.join(ROOT, 'dist/index.html')), 'dist/index.html is missing — run npm run build first');
+const server = spawn(
+  process.execPath,
+  [path.join(ROOT, 'node_modules/vite/bin/vite.js'), 'preview', '--port', String(PORT), '--strictPort'],
+  { cwd: ROOT, stdio: 'ignore' }
+);
+let browser;
+const errors = [];
+
+async function main() {
+  assert.ok(await waitForServer(GAME_URL), 'preview server did not start');
+  const exe = chromiumPath();
+  assert.ok(exe, 'No Chromium/Chrome executable found');
+  browser = await chromium.launch({
+    executablePath: exe,
+    headless: true,
+    args: [
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+    ],
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(120000);
+  page.on('pageerror', (err) => errors.push(`PAGEERROR: ${err.message}`));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(`CONSOLE: ${msg.text()}`);
+  });
+
+  await page.goto(`${GAME_URL}?quality=low`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__READY__ === true || window.__COURTSTORM_ERROR__, null, { timeout: 180000 });
+  assert.equal(await page.evaluate(() => window.__COURTSTORM_ERROR__ || null), null);
+
+  // ---- menu -----------------------------------------------------------------
+  assert.ok(await page.isVisible('#screen-menu'));
+  assert.ok(await page.isVisible('#btn-start'));
+  await page.screenshot({ path: path.join(OUT, 'e2e-menu.png') });
+  await page.click('#btn-howto');
+  assert.ok(await page.isVisible('#panel-howto'));
+  await page.click('[data-close="panel-howto"]');
+  assert.ok(!(await page.isVisible('#panel-howto')));
+
+  // Start through the real button, then stop the RAF so the test is
+  // deterministic and cheap under software WebGL.
+  await page.click('#btn-start');
+  await page.evaluate(() => {
+    window.__CS__.app.running = false;
+    window.__CS__.game.state;
+  });
+  const step = async (seconds) =>
+    page.evaluate((s) => {
+      const cs = window.__CS__;
+      cs.advance(s);
+      cs.app.ui.updateHUD(cs.game);
+      cs.app.render();
+      return cs.getState();
+    }, seconds);
+
+  await step(2.0);
+  let st = await page.evaluate(() => window.__CS__.getState());
+  assert.equal(st.state, 'live', 'tip-off should resolve to live play');
+  assert.ok(st.players.length === 10);
+  await page.screenshot({ path: path.join(OUT, 'e2e-live.png') });
+
+  // ---- pause ---------------------------------------------------------------
+  const pauseState = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.app.paused = false;
+    cs.app.togglePause(true);
+    return {
+      overlay: !document.getElementById('screen-pause').classList.contains('hidden'),
+      paused: cs.app.game.paused,
+    };
+  });
+  assert.ok(pauseState.overlay && pauseState.paused);
+  await page.evaluate(() => {
+    window.__CS__.app.togglePause(false);
+    window.__CS__.app.paused = true;
+  });
+
+  // ---- force a home possession, movement ----------------------------------
+  await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.game.teams.away.players.forEach((p, i) => {
+      p.ai.stealCd = 999;
+      p.setPosition(-4 - i * 1.2, -5 + i * 2.4);
+    });
+    cs.setHomeBall(7.0, 0);
+    cs.advance(0.6);
+    cs.app.ui.updateHUD(cs.game);
+  });
+  st = await page.evaluate(() => window.__CS__.getState());
+  assert.equal(st.controlled, '陈昊');
+  assert.equal(st.ballOwner, '陈昊');
+  const beforeX = st.players.find((p) => p.name === '陈昊').x;
+  await page.evaluate(() => window.__CS__.drive(1, 0, 0.7));
+  st = await page.evaluate(() => window.__CS__.getState());
+  const afterX = st.players.find((p) => p.name === '陈昊').x;
+  assert.ok(afterX > beforeX + 1, 'WASD-style drive should move the ball-handler');
+
+  // ---- charge meter + shot -------------------------------------------------
+  await page.evaluate(() => window.__CS__.setHomeBall(7.0, 0));
+  await page.keyboard.down('Space');
+  await page.evaluate(() => {
+    window.__CS__.advance(0.5);
+    window.__CS__.app.ui.updateHUD(window.__CS__.game);
+  });
+  const meter = await page.evaluate(() => ({
+    active: window.__CS__.game.charge.active,
+    visible: !document.getElementById('shot-meter').classList.contains('hidden'),
+    value: window.__CS__.game.charge.value,
+  }));
+  assert.ok(meter.active && meter.visible && meter.value > 0.2, 'shot meter should charge');
+  await page.screenshot({ path: path.join(OUT, 'e2e-charge.png') });
+  await page.keyboard.up('Space');
+  const shotState = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const before = cs.game.stats.shots;
+    cs.advance(0.15);
+    cs.app.ui.updateHUD(cs.game);
+    cs.app.render();
+    return { shots: cs.game.stats.shots - before, action: cs.game.controlled?.action?.type };
+  });
+  assert.equal(shotState.shots, 1, 'releasing shoot should register one field-goal attempt');
+  assert.equal(shotState.action, 'shoot');
+  await step(3.0);
+
+  // ---- pass ----------------------------------------------------------------
+  const pass = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.setHomeBall(6.5, 1.0);
+    const g = cs.game;
+    g.teams.away.players.forEach((p) => (p.ai.stealCd = 999));
+    g.requestPass(g.controlled, g.teams.home.players[1]);
+    cs.advance(1.8);
+    cs.app.ui.updateHUD(g);
+    cs.app.render();
+    const events = cs.getEvents().slice(-14).map((e) => e.type);
+    return { owner: g.ball.owner?.name ?? null, events };
+  });
+  assert.ok(pass.events.includes('passAttempt') && pass.events.includes('passReleased'));
+  assert.ok(
+    pass.events.includes('catch') || pass.events.includes('interception') || pass.owner !== null,
+    `pass should reach a player (events: ${pass.events.join(',')}, owner: ${pass.owner})`
+  );
+
+  // ---- free throws ---------------------------------------------------------
+  const ft = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    g.state = 'live';
+    g.clock = 100;
+    const before = g.teams.home.score;
+    const shooter = g.teams.home.players[0];
+    g.startFreeThrows('home', 2, shooter);
+    cs.advance(9.0);
+    cs.app.ui.updateHUD(g);
+    return {
+      state: g.state,
+      score: g.teams.home.score - before,
+      fta: shooter.stats.fta,
+      ftm: shooter.stats.ftm,
+    };
+  });
+  assert.ok(ft.fta === 2, `expected 2 free throws, got ${ft.fta}`);
+  assert.ok(ft.state === 'live' || ft.state === 'inbound' || ft.state === 'dead');
+  await page.screenshot({ path: path.join(OUT, 'e2e-after-ft.png') });
+
+  // ---- quarter break -------------------------------------------------------
+  const quarter = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    g.state = 'live';
+    g.quarter = 1;
+    g.clock = 0.1;
+    g.shotClock = 20;
+    g.ball.state = 'dead';
+    g.possession = 'home';
+    cs.advance(0.4);
+    return {
+      state: g.state,
+      overlay: !document.getElementById('screen-break').classList.contains('hidden'),
+      title: document.getElementById('break-title').textContent,
+    };
+  });
+  assert.equal(quarter.state, 'quarterBreak');
+  assert.ok(quarter.overlay);
+  await page.screenshot({ path: path.join(OUT, 'e2e-break.png') });
+  await page.click('#btn-continue');
+  const q2 = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.advance(2.0);
+    cs.app.ui.updateHUD(cs.game);
+    return { state: cs.game.state, quarter: cs.game.quarter };
+  });
+  assert.equal(q2.quarter, 2);
+  assert.equal(q2.state, 'live');
+
+  // ---- end screen ----------------------------------------------------------
+  const end = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    g.state = 'live';
+    g.quarter = 4;
+    g.clock = 0.1;
+    g.ball.state = 'dead';
+    g.possession = 'home';
+    g.teams.home.score = 88;
+    g.teams.away.score = 81;
+    g.teams.home.players[0].stats.points = 31;
+    g.teams.home.players[1].stats.points = 22;
+    cs.advance(0.3);
+    cs.app.ui.updateHUD(g);
+    return {
+      state: g.state,
+      endVisible: !document.getElementById('screen-end').classList.contains('hidden'),
+      title: document.getElementById('end-title').textContent,
+      rows: document.querySelectorAll('#boxscore tbody tr').length,
+    };
+  });
+  assert.equal(end.state, 'gameover');
+  assert.ok(end.endVisible && end.rows === 12);
+  assert.ok(end.title.includes('获胜'));
+  await page.screenshot({ path: path.join(OUT, 'e2e-end.png') });
+
+  // ---- rematch -------------------------------------------------------------
+  await page.click('#btn-rematch');
+  await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.app.running = false;
+    cs.advance(1.8);
+    cs.app.ui.updateHUD(cs.game);
+    cs.app.render();
+  });
+  const rematch = await page.evaluate(() => ({
+    state: window.__CS__.game.state,
+    quarter: window.__CS__.game.quarter,
+    endHidden: document.getElementById('screen-end').classList.contains('hidden'),
+    hudVisible: !document.getElementById('hud').classList.contains('hidden'),
+  }));
+  assert.equal(rematch.state, 'live');
+  assert.equal(rematch.quarter, 1);
+  assert.ok(rematch.endHidden && rematch.hudVisible);
+  await page.close();
+
+  // ---- mobile / touch ------------------------------------------------------
+  const mobile = await browser.newPage({ viewport: { width: 844, height: 390 }, hasTouch: true });
+  mobile.on('pageerror', (err) => errors.push(`MOBILE PAGEERROR: ${err.message}`));
+  await mobile.goto(`${GAME_URL}?autostart=1&quality=low&touch=1`, { waitUntil: 'domcontentloaded' });
+  await mobile.waitForFunction(() => window.__READY__ === true, null, { timeout: 180000 });
+  const mobileInfo = await mobile.evaluate(() => {
+    const cs = window.__CS__;
+    cs.app.running = false;
+    cs.advance(1.5);
+    cs.app.ui.updateHUD(cs.game);
+    cs.app.render();
+    const r = document.getElementById('joystick-zone').getBoundingClientRect();
+    const s = document.getElementById('btn-start');
+    return {
+      touchVisible: !document.getElementById('touch-controls').classList.contains('hidden'),
+      joystick: [r.x, r.y, r.width, r.height],
+      buttons: [...document.querySelectorAll('.touch-btn')].map((b) => b.textContent),
+    };
+  });
+  assert.ok(mobileInfo.touchVisible);
+  assert.ok(mobileInfo.joystick[2] > 60);
+  assert.ok(mobileInfo.buttons.length === 4);
+  await mobile.screenshot({ path: path.join(OUT, 'e2e-mobile.png') });
+  await mobile.close();
+
+  if (errors.length) {
+    console.error('Runtime errors:', errors.slice(0, 10));
+    throw new Error(`${errors.length} runtime errors`);
+  }
+  console.log('E2E PASS — menu, tip-off, movement, charge meter, shot, pass, free throws, quarter break, box score, mobile touch.');
+}
+
+try {
+  await main();
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  server.kill();
+}

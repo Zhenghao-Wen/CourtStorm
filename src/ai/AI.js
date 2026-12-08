@@ -1,0 +1,681 @@
+// Team AI: spacing, cuts, drives, pick-and-roll reads, man defense with help,
+// closeouts, steals, box-outs and rebounds. The human team's off-ball players
+// use the same brain, only the controlled player is skipped.
+import { COURT } from '../game/constants.js';
+import { clamp, chance, rand, dist2D } from '../utils/math.js';
+
+const ROLE_SPOT = {
+  PG: { wing: 7.4, corner: 5.8, block: 0 },
+  SG: { wing: 5.4, corner: 6.6, block: 0 },
+  SF: { wing: 5.8, corner: 6.8, block: 0 },
+  PF: { wing: 6.2, corner: 6.4, block: 2.2 },
+  C: { wing: 4.8, corner: 2.4, block: 1.6 },
+};
+
+function attackOf(team) {
+  return team.id === 'home' ? 1 : -1;
+}
+
+export class AI {
+  constructor(game) {
+    this.game = game;
+    this.assignments = new Map();
+    this.lastPossession = null;
+    this.assignmentTimer = 0;
+    this.lastBallOwner = null;
+    this.screenTimer = 0;
+  }
+
+  init() {
+    for (const p of this.game.allPlayers) {
+      p.ai = {
+        think: rand(this.game.rng, 0, 0.3),
+        spot: null,
+        stealCd: rand(this.game.rng, 0.2, 1.4),
+        jumpCd: 0,
+        cutTimer: rand(this.game.rng, 1.5, 4),
+        cut: 0,
+        drive: 0,
+        passCd: 0,
+        screenCd: rand(this.game.rng, 2, 5),
+        screen: 0,
+        target: { x: 0, z: 0 },
+        mode: 'spot',
+        rebounding: false,
+        lastAction: 0,
+      };
+    }
+  }
+
+  resetPlayerAI(p) {
+    if (!p.ai) return;
+    p.ai.think = rand(this.game.rng, 0, 0.2);
+    p.ai.spot = null;
+    p.ai.cut = 0;
+    p.ai.drive = 0;
+    p.ai.screen = 0;
+    p.ai.mode = 'spot';
+    p.ai.rebounding = false;
+    p.input.set(0, 0);
+    p.sprint = false;
+  }
+
+  update(dt) {
+    const g = this.game;
+    if (g.state !== 'live') {
+      for (const p of g.allPlayers) {
+        if (p !== g.controlled) {
+          p.input.set(0, 0);
+          p.sprint = false;
+        }
+      }
+      return;
+    }
+
+    this.updateAssignments(dt);
+
+    for (const team of Object.values(g.teams)) {
+      const isDefense = g.possession !== team.id;
+      const defending = g.possession !== team.id && g.possession !== null;
+      for (const p of team.players) {
+        if (p === g.controlled) continue;
+        this.updatePlayer(p, dt, team, { isDefense: defending });
+      }
+    }
+
+    // ball in flight / loose: everyone reacts
+    if (g.ball.state === 'loose' || g.ball.state === 'tip') {
+      this.chaseLooseBall(dt);
+    } else if (g.ball.state === 'shot') {
+      this.reboundSetup(dt);
+    }
+  }
+
+  updateAssignments(dt) {
+    const g = this.game;
+    this.assignmentTimer -= dt;
+    const possessionChanged = g.possession !== this.lastPossession;
+    const ownerChanged = g.ball.owner !== this.lastBallOwner;
+    if (!possessionChanged && !ownerChanged && this.assignmentTimer > 0) return;
+    this.assignmentTimer = 0.7;
+    this.lastPossession = g.possession;
+    this.lastBallOwner = g.ball.owner;
+
+    if (!g.possession) {
+      this.assignments.clear();
+      return;
+    }
+    const offense = g.teams[g.possession];
+    const defense = g.teams[g.possession === 'home' ? 'away' : 'home'];
+    if (!offense) return;
+    const handler = g.ball.owner;
+    const remaining = [...offense.players];
+    const result = new Map();
+    if (handler && handler.team === offense) {
+      let best = null;
+      let bestD = 1e9;
+      for (const d of defense.players) {
+        const dist = dist2D(d.pos.x, d.pos.z, handler.pos.x, handler.pos.z);
+        if (dist < bestD) {
+          bestD = dist;
+          best = d;
+        }
+      }
+      if (best) {
+        result.set(best, handler);
+        const idx = remaining.indexOf(handler);
+        if (idx >= 0) remaining.splice(idx, 1);
+      }
+      const defs = defense.players.filter((d) => d !== best);
+      for (const d of defs) {
+        let target = null;
+        let td = 1e9;
+        for (const o of remaining) {
+          const dd = dist2D(d.pos.x, d.pos.z, o.pos.x, o.pos.z);
+          if (dd < td) {
+            td = dd;
+            target = o;
+          }
+        }
+        if (target) {
+          result.set(d, target);
+          const idx = remaining.indexOf(target);
+          if (idx >= 0) remaining.splice(idx, 1);
+        }
+      }
+    } else {
+      // loose assignment by role/position
+      const defs = [...defense.players];
+      for (const o of remaining) {
+        let best = null;
+        let bd = 1e9;
+        for (const d of defs) {
+          const dd = dist2D(d.pos.x, d.pos.z, o.pos.x, o.pos.z);
+          if (dd < bd) {
+            bd = dd;
+            best = d;
+          }
+        }
+        if (best) {
+          result.set(best, o);
+          defs.splice(defs.indexOf(best), 1);
+        }
+      }
+    }
+    this.assignments = result;
+  }
+
+  updatePlayer(p, dt, team, { isDefense }) {
+    const g = this.game;
+    const ai = p.ai;
+    ai.think -= dt;
+    ai.stealCd -= dt;
+    ai.jumpCd -= dt;
+    ai.passCd -= dt;
+    ai.cutTimer -= dt;
+    ai.screenCd -= dt;
+
+    if (p.action?.type === 'shoot' || p.action?.type === 'pass' || p.action?.type === 'steal') {
+      p.input.set(0, 0);
+      p.sprint = false;
+      return;
+    }
+
+    // If a pass is coming my way, hold the spot / meet the ball instead of
+    // drifting to a spacing spot.
+    if (g.ball.state === 'pass' && g.ball.pass?.receiver === p) {
+      const target = g.ball.pass.target;
+      if (target) this.steer(p, target.x, target.z, true, 0.9);
+      else {
+        p.input.set(0, 0);
+        p.sprint = false;
+      }
+      return;
+    }
+
+    if (isDefense) {
+      this.defend(p, dt, team);
+    } else if (p.hasBall) {
+      this.offenseBallHandler(p, dt, team);
+    } else {
+      this.offenseOffBall(p, dt, team);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Offense
+  // -------------------------------------------------------------------------
+  hoopFor(team) {
+    return { x: attackOf(team) * COURT.rimX, z: 0 };
+  }
+
+  offenseOffBall(p, dt, team) {
+    const g = this.game;
+    const ai = p.ai;
+    const attack = attackOf(team);
+    const hoop = this.hoopFor(team);
+    const ball = g.ball.pos;
+    const handler = g.ball.owner;
+    const role = ROLE_SPOT[p.role] || ROLE_SPOT.SF;
+    const ballSide = ball.z >= 0 ? 1 : -1;
+    const handlerX = handler ? handler.pos.x : ball.x;
+
+    // Transition: run lanes if the ball is ahead and we're behind
+    const handlerSpeed = handler ? Math.hypot(handler.vel.x, handler.vel.z) : 0;
+    const transition =
+      handler &&
+      handler.pos.x * attack > 1.5 &&
+      handlerSpeed > 5.0;
+
+    // Rebounding after a shot
+    if (g.ball.state === 'shot') {
+      if (p.role === 'PF' || p.role === 'C') {
+        this.steer(p, hoop.x - attack * 2.2 + rand(g.rng, -0.6, 0.6), rand(g.rng, -1.4, 1.4), 0.9);
+      } else {
+        this.steer(p, hoop.x - attack * 6.0, p.pos.z, 0.5);
+      }
+      return;
+    }
+
+    // A called screen: walk into the on-ball defender and hold it.
+    if (ai.screen > 0) {
+      ai.screen -= dt;
+      const screener = g.ball.owner;
+      const defender = screener ? this.nearestOpponent(screener) : null;
+      if (defender) {
+        const tx = (screener.pos.x + defender.pos.x) / 2;
+        const tz = (screener.pos.z + defender.pos.z) / 2;
+        this.steer(p, tx, tz, false, 0.9);
+        return;
+      }
+    }
+
+    let target;
+    const ballInPaint = Math.abs(ball.z) < 2.6 && handlerX * attack > 7.2;
+    if (ballInPaint) {
+      // clear the lane, spot up
+      target = {
+        x: hoop.x - attack * rand(g.rng, 4.8, 6.6),
+        z: ballSide * rand(g.rng, 4.5, 6.5),
+      };
+    } else if (transition) {
+      target = {
+        x: hoop.x - attack * rand(g.rng, 1.5, 3.4),
+        z: ballSide * rand(g.rng, 3.2, 6.2),
+      };
+    } else {
+      const spot =
+        p.role === 'PG'
+          ? { x: hoop.x - attack * 8.2, z: -ballSide * 1.6 }
+          : p.role === 'SG'
+            ? { x: hoop.x - attack * 5.2, z: ballSide * 5.9 }
+            : p.role === 'SF'
+              ? { x: hoop.x - attack * (handlerX * attack > 3 ? 6.0 : 1.3), z: -ballSide * 6.75 }
+              : p.role === 'PF'
+                ? { x: hoop.x - attack * 6.0, z: -ballSide * 2.9 }
+                : { x: hoop.x - attack * 1.6, z: ballSide * 2.0 };
+      target = spot;
+      // cut to the rim occasionally when the defender falls asleep
+      const defender = this.assignments.get(p);
+      if (ai.cutTimer <= 0 && ai.cut <= 0) {
+        ai.cutTimer = rand(g.rng, 3.4, 6.5);
+        if (defender && dist2D(defender.pos.x, defender.pos.z, p.pos.x, p.pos.z) > 1.7) {
+          ai.cut = rand(g.rng, 0.9, 1.5);
+        }
+      }
+      if (ai.cut > 0) {
+        ai.cut -= dt;
+        target = { x: hoop.x - attack * rand(g.rng, 0.9, 2.0), z: rand(g.rng, -1.4, 1.4) };
+        if (ai.cut <= 0) ai.cutTimer = rand(g.rng, 3, 6);
+      }
+      // keep out of the paint (3 second rule)
+      if (g.paintTimers?.get(p) > 1.6) {
+        target = { x: hoop.x - attack * 6.5, z: ballSide * 4.5 };
+      }
+    }
+
+    // spacing: don't stand inside a teammate
+    target = this.spreadTarget(p, target);
+    const dist = dist2D(p.pos.x, p.pos.z, target.x, target.z);
+    this.steer(p, target.x, target.z, dist > 3.5 && p.stamina > 0.3 ? 1 : 0, 0.9);
+  }
+
+  offenseBallHandler(p, dt, team) {
+    const g = this.game;
+    const ai = p.ai;
+    const attack = attackOf(team);
+    const hoop = this.hoopFor(team);
+    const dist = dist2D(p.pos.x, p.pos.z, hoop.x, 0);
+    const defender = this.nearestOpponent(p);
+    const defDist = defender ? dist2D(p.pos.x, p.pos.z, defender.pos.x, defender.pos.z) : 99;
+    const diff = g.difficulty;
+
+    // keep the 3-second rule in mind
+    if (g.paintTimers?.get(p) > 1.9) {
+      this.steer(p, hoop.x - attack * 5.2, p.pos.z > 0 ? 3.6 : -3.6, 1);
+      return;
+    }
+
+    if (ai.think > 0) {
+      // continuing a drive
+      if (ai.drive > 0) {
+        ai.drive -= dt;
+        const lane = this.laneClear(p, hoop);
+        if (lane || ai.drive > 1.4) {
+          this.steer(p, hoop.x - attack * 0.9, p.pos.z * 0.4, 1, 1.05);
+          if (dist < 2.6 && !p.action) {
+            g.requestShot(p, { ai: true, releaseQuality: rand(g.rng, 0.45, 0.95) });
+            ai.drive = 0;
+          }
+        } else {
+          ai.drive = 0;
+        }
+      } else {
+        // keep spacing/moving
+        const side = p.pos.z >= 0 ? 1 : -1;
+        const driveTarget = defender && defDist < 2.2
+          ? { x: p.pos.x, z: p.pos.z + side * 1.2 }
+          : { x: p.pos.x + attack * 0.8, z: p.pos.z };
+        this.steer(p, driveTarget.x, driveTarget.z, 0, 0.55);
+      }
+      return;
+    }
+
+    ai.think = (0.22 + rand(g.rng, 0, 0.18)) * diff.aiReact;
+    const evalShot = g.evaluateShot(p);
+    const pressure = defDist < 1.5;
+    const shotClockLow = g.shotClock < 5.5;
+
+    // 1. Open look -> shoot
+    if (
+      !p.action &&
+      (evalShot.quality > 0.47 - (diff.key === 'allstar' ? 0.04 : 0) ||
+        (shotClockLow && evalShot.quality > 0.22) ||
+        (evalShot.quality > 0.36 && dist < 4.8))
+    ) {
+      if (dist > 1.6 || p.role === 'C' || p.role === 'PF') {
+        g.requestShot(p, {
+          ai: true,
+          releaseQuality: clamp(rand(g.rng, 0.45, 1), 0, 1),
+        });
+        ai.think = 0.6;
+        return;
+      }
+    }
+
+    // 2. Drive if the lane is there
+    if (!p.action && defDist < 2.8 && this.laneClear(p, hoop) && dist > 2.6) {
+      ai.drive = rand(g.rng, 0.9, 1.9);
+      ai.think = 0.3;
+      this.steer(p, hoop.x - attack * 0.9, p.pos.z * 0.45, 1, 1.05);
+      return;
+    }
+
+    // 3. Pass under pressure
+    if (pressure && ai.passCd <= 0 && !p.action) {
+      const target = g.findBestPassTarget(p);
+      if (target) {
+        const targetOpen = this.openness(target);
+        if (targetOpen > 0.5 || shotClockLow) {
+          g.requestPass(p, target);
+          ai.passCd = 1.2;
+          ai.think = 0.55;
+          return;
+        }
+      }
+    }
+
+    // 4. Probe / dribble to a better spot
+    const openSide = defender ? (p.pos.z >= defender.pos.z ? 1 : -1) : (p.pos.z >= 0 ? 1 : -1);
+    if (dist > 8.5) {
+      this.steer(p, hoop.x - attack * 7.6, openSide * 1.6, 1, 0.95);
+    } else if (pressure) {
+      // retreat dribble / create space
+      this.steer(p, p.pos.x - attack * 1.2, p.pos.z + openSide * 1.6, 0, 0.9);
+      if (ai.screenCd <= 0) {
+        g.callScreen(team.id, p);
+        ai.screenCd = 6;
+      }
+    } else {
+      const wingX = hoop.x - attack * rand(g.rng, 5.6, 7.4);
+      const wingZ = openSide * rand(g.rng, 2.2, 5.4);
+      this.steer(p, wingX, wingZ, 0, 0.6);
+      if (shotClockLow && ai.think <= 0.02) {
+        // desperate shot happens next think
+      }
+    }
+  }
+
+  laneClear(p, hoop) {
+    const g = this.game;
+    const dx = hoop.x - p.pos.x;
+    const dz = hoop.z - p.pos.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dx / len;
+    const nz = dz / len;
+    for (const o of g.allPlayers) {
+      if (o === p || o.team === p.team) continue;
+      const rx = o.pos.x - p.pos.x;
+      const rz = o.pos.z - p.pos.z;
+      const along = rx * nx + rz * nz;
+      if (along < 0.2 || along > len + 0.8) continue;
+      const lateral = Math.abs(rx * nz - rz * nx);
+      if (lateral < 1.15) return false;
+    }
+    return true;
+  }
+
+  spreadTarget(p, target) {
+    const g = this.game;
+    let tx = target.x;
+    let tz = target.z;
+    for (const o of g.allPlayers) {
+      if (o === p) continue;
+      const d = dist2D(tx, tz, o.pos.x, o.pos.z);
+      if (d < 1.6) {
+        const dx = tx - o.pos.x;
+        const dz = tz - o.pos.z;
+        const inv = 1 / Math.max(0.2, d);
+        tx += dx * inv * 0.55;
+        tz += dz * inv * 0.55;
+      }
+    }
+    return {
+      x: clamp(tx, -COURT.halfL + 1, COURT.halfL - 1),
+      z: clamp(tz, -COURT.halfW + 1, COURT.halfW - 1),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Defense
+  // -------------------------------------------------------------------------
+  defend(p, dt, team) {
+    const g = this.game;
+    const ai = p.ai;
+    const handler = g.ball.owner;
+    // home attacks +X, so home defends the -X basket (and vice versa)
+    const basketSign = team.id === 'home' ? -1 : 1;
+    const rim = { x: basketSign * COURT.rimX, z: 0 };
+
+    if (!handler) {
+      // ball is loose: handled elsewhere
+      return;
+    }
+
+    const assigned = this.assignments.get(p);
+    const isOnBall = assigned === handler || !assigned ? this.isClosestToBall(p) : false;
+
+    if (isOnBall && dist2D(p.pos.x, p.pos.z, handler.pos.x, handler.pos.z) < 6.0) {
+      // stay between the ball and our rim
+      const dx = rim.x - handler.pos.x;
+      const dz = rim.z - handler.pos.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const targetX = handler.pos.x + (dx / len) * 1.05;
+      const targetZ = handler.pos.z + (dz / len) * 1.05;
+      const dist = dist2D(p.pos.x, p.pos.z, targetX, targetZ);
+      this.steer(p, targetX, targetZ, dist > 1.8, 1.0);
+
+      // contest shots
+      if (
+        handler.action?.type === 'shoot' &&
+        !handler.action.released &&
+        ai.jumpCd <= 0 &&
+        dist2D(p.pos.x, p.pos.z, handler.pos.x, handler.pos.z) < 1.9 &&
+        chance(g.rng, 0.6)
+      ) {
+        g.requestJump(p);
+        ai.jumpCd = 1.8;
+      }
+
+      // poke at the ball
+      if (ai.stealCd <= 0 && !handler.action && dist2D(p.pos.x, p.pos.z, handler.pos.x, handler.pos.z) < 1.35) {
+        ai.stealCd = rand(g.rng, 1.6, 3.4) / g.difficulty.aiReact;
+        if (chance(g.rng, 0.3 * g.difficulty.aiSteal)) {
+          g.requestSteal(p);
+        }
+      }
+      return;
+    }
+
+    const man = assigned || this.nearestOpponent(p);
+    if (!man) {
+      this.steer(p, rim.x * 0.4, 0, 0, 0.8);
+      return;
+    }
+
+    const ball = g.ball.pos;
+    const help = g.possession === 'home' ? g.teams.home : g.teams.away;
+    const handlerInPaint = handler && Math.abs(handler.pos.z) < 3.0 && Math.abs(handler.pos.x) > COURT.ftX - 1;
+    const manInPaint = Math.abs(man.pos.z) < 2.6 && Math.abs(man.pos.x) > COURT.ftX - 1;
+
+    // Deny / help position
+    let tx = man.pos.x;
+    let tz = man.pos.z;
+    // shade toward the rim
+    const dx = rim.x - man.pos.x;
+    const dz = rim.z - man.pos.z;
+    const len = Math.hypot(dx, dz) || 1;
+    tx += (dx / len) * 1.25;
+    tz += (dz / len) * 1.25;
+    // sag toward the ball
+    const bx = ball.x - man.pos.x;
+    const bz = ball.z - man.pos.z;
+    const bl = Math.hypot(bx, bz) || 1;
+    tx += (bx / bl) * 0.45;
+    tz += (bz / bl) * 0.45;
+
+    if (handlerInPaint && !manInPaint) {
+      // help wall at the rim
+      tx = rim.x + (man.pos.x > 0 ? -1.2 : 1.2);
+      tz = clamp(man.pos.z, -2.4, 2.4);
+    }
+    if (manInPaint) {
+      // front the post (stand on the ball side)
+      tx = man.pos.x + (ball.x > man.pos.x ? -0.7 : 0.7);
+      tz = man.pos.z;
+    }
+    this.steer(p, tx, tz, false, 0.95);
+  }
+
+  isClosestToBall(p) {
+    const g = this.game;
+    const target = g.ball.owner ? g.ball.owner.pos : g.ball.pos;
+    for (const o of g.allPlayers) {
+      if (o.team !== p.team || o === p) continue;
+      if (dist2D(o.pos.x, o.pos.z, target.x, target.z) < dist2D(p.pos.x, p.pos.z, target.x, target.z) - 0.05) return false;
+    }
+    return true;
+  }
+
+  nearestOpponent(p) {
+    const g = this.game;
+    let best = null;
+    let bd = 1e9;
+    for (const o of g.allPlayers) {
+      if (o.team === p.team) continue;
+      const d = dist2D(p.pos.x, p.pos.z, o.pos.x, o.pos.z);
+      if (d < bd) {
+        bd = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  openness(p) {
+    const g = this.game;
+    let best = 99;
+    for (const o of g.allPlayers) {
+      if (o.team === p.team) continue;
+      const d = dist2D(p.pos.x, p.pos.z, o.pos.x, o.pos.z);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  // -------------------------------------------------------------------------
+  // Loose ball / rebounds
+  // -------------------------------------------------------------------------
+  chaseLooseBall(dt) {
+    const g = this.game;
+    const ball = g.ball;
+    const players = [...g.allPlayers].filter((p) => p !== g.controlled);
+    players.sort(
+      (a, b) =>
+        dist2D(a.pos.x, a.pos.z, ball.pos.x, ball.pos.z) -
+        dist2D(b.pos.x, b.pos.z, ball.pos.x, ball.pos.z)
+    );
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      const dist = dist2D(p.pos.x, p.pos.z, ball.pos.x, ball.pos.z);
+      if (i < 2 || dist < 2.2) {
+        const lead = ball.pos;
+        this.steer(p, lead.x, lead.z, dist > 1.8, 1);
+        if (dist < 2.4 && ball.pos.y < 2.8 && ball.vel.y < 0.1 && p.jumpCd <= 0 && ball.pos.y > 1.3) {
+          g.requestJump(p);
+          p.ai.jumpCd = 1.2;
+        }
+      } else if (g.possession) {
+        const team = p.team;
+        const attack = attackOf(team);
+        const rim = this.hoopFor(team);
+        this.steer(p, rim.x - attack * 5.5, p.pos.z > 0 ? 3.2 : -3.2, false, 0.8);
+      }
+    }
+  }
+
+  reboundSetup(dt) {
+    const g = this.game;
+    const ball = g.ball;
+    if (!ball.shot) return;
+    for (const p of g.allPlayers) {
+      if (p === g.controlled) continue;
+      const team = p.team;
+      const attacking = g.possession === team.id;
+      const atkSign = attackOf(team);
+      const rim = attacking
+        ? { x: atkSign * COURT.rimX, z: 0 }
+        : { x: -atkSign * COURT.rimX, z: 0 };
+      if (attacking) {
+        if (p.role === 'PF' || p.role === 'C') {
+          this.steer(p, rim.x - atkSign * 1.2, p.pos.z > 0 ? 1.0 : -1.0, false, 0.85);
+        } else {
+          this.steer(p, rim.x - atkSign * 5.0, p.pos.z, false, 0.6);
+        }
+      } else {
+        // box out: stay between our man and the rim
+        const man = this.assignments.get(p);
+        if (man) {
+          this.steer(p, (man.pos.x + rim.x) / 2, (man.pos.z + rim.z) / 2, false, 0.9);
+        } else {
+          this.steer(p, rim.x - atkSign * 0.3, 0, false, 0.8);
+        }
+      }
+      // jump for the board as the ball comes down
+      if (
+        p.ai.jumpCd <= 0 &&
+        ball.pos.y < 3.3 &&
+        ball.pos.y > 1.6 &&
+        ball.vel.y < -1 &&
+        dist2D(p.pos.x, p.pos.z, ball.pos.x, ball.pos.z) < 2.0
+      ) {
+        g.requestJump(p);
+        p.ai.jumpCd = 1.2;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  steer(p, tx, tz, sprint = false, speedScale = 1) {
+    const g = this.game;
+    // Once the offense is established in the frontcourt, never voluntarily
+    // dribble back over the half-court line.
+    if (g.frontcourtEstablished && p.hasBall) {
+      const atk = attackOf(p.team);
+      if (tx * atk < 1.0) tx = 1.0 * atk;
+    }
+    let dx = tx - p.pos.x;
+    let dz = tz - p.pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.18) {
+      p.input.set(0, 0);
+      p.sprint = false;
+      return;
+    }
+    // avoid teammates/opponents
+    for (const o of g.allPlayers) {
+      if (o === p) continue;
+      const ox = p.pos.x - o.pos.x;
+      const oz = p.pos.z - o.pos.z;
+      const od = Math.hypot(ox, oz);
+      if (od < 1.05 && od > 0.001) {
+        dx += (ox / od) * (1.05 - od) * 1.6;
+        dz += (oz / od) * (1.05 - od) * 1.6;
+      }
+    }
+    const len = Math.hypot(dx, dz) || 1;
+    const mag = clamp((dist / 1.7) * speedScale, 0.22, 1);
+    p.input.set((dx / len) * mag, (dz / len) * mag);
+    p.sprint = sprint && p.stamina > 0.18 && dist > 1.4;
+  }
+}

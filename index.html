@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#05080e" />
+    <meta name="description" content="CourtStorm 风暴篮球 — 一款使用 HTML + Three.js 制作的 5v5 俯视篮球对战游戏。" />
+    <title>COURTSTORM · 风暴篮球</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <!-- ================= HUD ================= -->
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div id="scoreboard" class="scoreboard">
+            <div class="team-block home">
+              <div class="team-abbr" id="sb-home-abbr">SH</div>
+              <div class="team-info">
+                <div class="team-name" id="sb-home-name">上海风暴</div>
+                <div class="team-fouls" id="sb-home-fouls">团队犯规 0</div>
+              </div>
+              <div class="team-score" id="sb-home-score">0</div>
+            </div>
+            <div class="game-clock-block">
+              <div class="period-label" id="sb-period">第 1 节</div>
+              <div class="game-clock" id="sb-clock">04:00</div>
+              <div class="shot-clock" id="sb-shot-clock"><span>24</span></div>
+            </div>
+            <div class="team-block away">
+              <div class="team-score" id="sb-away-score">0</div>
+              <div class="team-info">
+                <div class="team-name" id="sb-away-name">洛杉矶烈焰</div>
+                <div class="team-fouls" id="sb-away-fouls">团队犯规 0</div>
+              </div>
+              <div class="team-abbr" id="sb-away-abbr">LA</div>
+            </div>
+          </div>
+          <div class="hud-tools">
+            <button id="btn-pause" class="icon-btn" title="暂停 (Esc)">Ⅱ</button>
+            <button id="btn-sound" class="icon-btn" title="声音 (M)">♪</button>
+          </div>
+        </div>
+
+        <div id="possession-badge" class="possession-badge">进攻</div>
+
+        <div class="hud-bottom">
+          <div id="player-card" class="player-card">
+            <div class="pc-number" id="pc-number">3</div>
+            <div class="pc-main">
+              <div class="pc-line">
+                <span id="pc-name">陈昊</span>
+                <span class="pc-role" id="pc-role">PG</span>
+                <span class="pc-controlled">控制中</span>
+              </div>
+              <div class="pc-stats">
+                <span id="pc-points">0 分</span>
+                <span id="pc-assists">0 助攻</span>
+                <span id="pc-rebounds">0 篮板</span>
+              </div>
+              <div class="stamina-wrap">
+                <div class="stamina-label">体力</div>
+                <div class="stamina-bar"><div id="pc-stamina" class="stamina-fill"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="shot-meter" class="shot-meter hidden">
+            <div class="meter-label">释放时机</div>
+            <div class="meter-track">
+              <div class="meter-sweet" id="meter-sweet"></div>
+              <div class="meter-fill" id="meter-fill"></div>
+            </div>
+            <div class="meter-tip" id="meter-tip">在绿色区域松开空格</div>
+          </div>
+
+          <div id="action-hints" class="action-hints">
+            <span><b>WASD</b> 移动</span>
+            <span><b>空格</b> 投篮 / 盖帽</span>
+            <span><b>E</b> 传球</span>
+            <span><b>Q</b> 抢断</span>
+            <span><b>Shift</b> 冲刺</span>
+            <span><b>Tab</b> 换防</span>
+          </div>
+        </div>
+
+        <div class="minimap-wrap">
+          <div class="minimap-title"><span>战术雷达</span><span id="minimap-pos">OFFENSE</span></div>
+          <canvas id="minimap" width="240" height="132"></canvas>
+        </div>
+
+        <div id="toast" class="toast"></div>
+        <div id="warning" class="warning"></div>
+        <div id="possession-arrow" class="possession-arrow"></div>
+      </div>
+
+      <!-- ================= TOUCH CONTROLS ================= -->
+      <div id="touch-controls" class="touch-controls hidden">
+        <div id="joystick-zone" class="joystick-zone">
+          <div class="joystick-ring"></div>
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+        <div class="touch-actions">
+          <button class="touch-btn pass" data-action="pass">传球</button>
+          <button class="touch-btn steal" data-action="steal">抢断</button>
+          <button class="touch-btn sprint" data-action="sprint">冲刺</button>
+          <button class="touch-btn shoot" data-action="shoot">投篮</button>
+        </div>
+      </div>
+
+      <!-- ================= MENU ================= -->
+      <div id="screen-menu" class="screen menu-screen">
+        <div class="menu-bg-glow"></div>
+        <div class="menu-topbar">
+          <div class="brand-mini"><span class="bolt">⚡</span> COURTSTORM</div>
+          <div class="menu-top-actions">
+            <button class="ghost-btn" id="btn-howto">操作说明</button>
+            <button class="ghost-btn" id="btn-about">开源协议</button>
+          </div>
+        </div>
+
+        <div class="menu-main">
+          <div class="title-wrap">
+            <div class="title-kicker">5 V 5 · FULL COURT · NIGHT GAME</div>
+            <h1 class="game-title">COURT<span>STORM</span></h1>
+            <div class="game-title-cn">风 暴 篮 球</div>
+            <p class="tagline">
+              操控你的控卫，撕裂五人防线。真实 24 秒进攻、三分线、犯规与罚球，
+              每一次变向和出手都由你决定。
+            </p>
+          </div>
+
+          <div class="matchup">
+            <div class="match-team home">
+              <div class="match-logo">SH</div>
+              <div>
+                <div class="match-name">上海风暴</div>
+                <div class="match-sub">HOME · 主场</div>
+              </div>
+            </div>
+            <div class="vs">VS</div>
+            <div class="match-team away">
+              <div class="match-logo">LA</div>
+              <div>
+                <div class="match-name">洛杉矶烈焰</div>
+                <div class="match-sub">AWAY · 客场</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-settings glass">
+            <div class="setting-row">
+              <span class="setting-label">难度</span>
+              <div class="chips" data-setting="difficulty">
+                <button class="chip" data-value="rookie">新秀</button>
+                <button class="chip active" data-value="pro">职业</button>
+                <button class="chip" data-value="allstar">全明星</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label">单节时长</span>
+              <div class="chips" data-setting="quarterMinutes">
+                <button class="chip" data-value="2">2 分钟</button>
+                <button class="chip active" data-value="4">4 分钟</button>
+                <button class="chip" data-value="6">6 分钟</button>
+                <button class="chip" data-value="12">12 分钟</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label">画质</span>
+              <div class="chips" data-setting="quality">
+                <button class="chip" data-value="low">流畅</button>
+                <button class="chip" data-value="medium">均衡</button>
+                <button class="chip active" data-value="high">极致</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label">视角</span>
+              <div class="chips" data-setting="camera">
+                <button class="chip active" data-value="follow">跟随俯视</button>
+                <button class="chip" data-value="high">高空俯视</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label">声音</span>
+              <div class="chips" data-setting="sound">
+                <button class="chip active" data-value="on">音效开</button>
+                <button class="chip" data-value="off">音效关</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label">氛围音乐</span>
+              <div class="chips" data-setting="music">
+                <button class="chip active" data-value="on">音乐开</button>
+                <button class="chip" data-value="off">音乐关</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-actions">
+            <button id="btn-start" class="cta-btn">
+              <span class="cta-main">开始比赛</span>
+              <span class="cta-sub">TIP-OFF</span>
+            </button>
+            <div class="menu-note">提示：比赛开始后按 <b>Esc</b> 暂停 · 用 <b>WASD</b> 摇杆式运球突破</div>
+          </div>
+        </div>
+
+        <div class="menu-footer">
+          <span>© 2026 COURTSTORM · MIT LICENSE</span>
+          <span>THREE.JS · PROCEDURAL ARENA · 100% LOCAL ASSETS</span>
+        </div>
+
+        <!-- How to play overlay -->
+        <div id="panel-howto" class="menu-panel hidden">
+          <div class="panel-inner glass">
+            <h2>操作说明</h2>
+            <div class="howto-grid">
+              <div><b>W A S D</b><span>摇杆式运球移动，急转变向会自动做 crossover</span></div>
+              <div><b>Shift</b><span>冲刺，消耗体力</span></div>
+              <div><b>空格</b><span>按住蓄力，在绿色区域松开投篮；防守时起跳盖帽</span></div>
+              <div><b>E</b><span>传球，方向键选择接球人，无方向时传给最佳空位</span></div>
+              <div><b>Q</b><span>防守时伸手抢断；进攻时呼叫挡拆</span></div>
+              <div><b>Tab</b><span>切换防守球员</span></div>
+              <div><b>R</b><span>呼叫队友挡拆</span></div>
+              <div><b>C</b><span>切换视角</span></div>
+              <div><b>Esc</b><span>暂停 / 继续</span></div>
+              <div><b>M</b><span>静音</span></div>
+            </div>
+            <div class="howto-tips">
+              <p>· 三分线外命中得 3 分；踩线或线内得 2 分。24 秒进攻时间，进攻篮板重置为 14 秒。</p>
+              <p>· 禁区停留超过 3 秒会被吹违例；团队犯规达到 5 次后，非投篮犯规直接罚球。</p>
+              <p>· 投篮条越接近绿色中心，命中率越高。被贴防、移动中出手会显著降低命中率。</p>
+            </div>
+            <button class="close-btn" data-close="panel-howto">知道了</button>
+          </div>
+        </div>
+
+        <!-- About overlay -->
+        <div id="panel-about" class="menu-panel hidden">
+          <div class="panel-inner glass">
+            <h2>COURTSTORM · 风暴篮球</h2>
+            <p>一个完全使用 HTML、JavaScript 与 <b>Three.js</b> 构建的 5v5 俯视篮球游戏。球场、球员、观众、贴图与音效全部在运行时程序化生成，没有任何外部美术或音频素材。</p>
+            <p>代码以 <b>MIT License</b> 开源。你可以自由使用、修改、分发，保留版权声明即可。</p>
+            <p class="muted">技术栈：Three.js · Web Audio API · 程序化骨骼动画 · 自定义篮球物理 · Vite</p>
+            <button class="close-btn" data-close="panel-about">关闭</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= PAUSE ================= -->
+      <div id="screen-pause" class="screen pause-screen hidden">
+        <div class="pause-panel glass">
+          <div class="pause-kicker">TIMEOUT</div>
+          <h2>比赛暂停</h2>
+          <div class="pause-score" id="pause-score">0 : 0</div>
+          <div class="pause-buttons">
+            <button id="btn-resume" class="primary-btn">继续比赛</button>
+            <button id="btn-restart" class="secondary-btn">重新开始</button>
+            <button id="btn-quit" class="secondary-btn">返回菜单</button>
+          </div>
+          <div class="pause-hints">Esc 继续 · C 切换视角 · M 静音</div>
+        </div>
+      </div>
+
+      <!-- ================= QUARTER BREAK ================= -->
+      <div id="screen-break" class="screen break-screen hidden">
+        <div class="break-panel glass">
+          <div class="break-kicker" id="break-kicker">END OF QUARTER</div>
+          <h2 id="break-title">第 1 节结束</h2>
+          <div class="break-score" id="break-score">0 : 0</div>
+          <div class="break-stats" id="break-stats"></div>
+          <button id="btn-continue" class="primary-btn">继续比赛</button>
+          <div class="break-hint">按空格或点击继续</div>
+        </div>
+      </div>
+
+      <!-- ================= END ================= -->
+      <div id="screen-end" class="screen end-screen hidden">
+        <div class="end-panel glass">
+          <div class="end-kicker">FINAL SCORE</div>
+          <h2 id="end-title">比赛结束</h2>
+          <div class="end-score" id="end-score">0 : 0</div>
+          <div class="end-mvp" id="end-mvp"></div>
+          <div class="boxscore-wrap">
+            <table id="boxscore" class="boxscore"></table>
+          </div>
+          <div class="end-actions">
+            <button id="btn-rematch" class="primary-btn">再来一场</button>
+            <button id="btn-menu" class="secondary-btn">返回菜单</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= LOADING ================= -->
+      <div id="loading" class="loading">
+        <div class="loading-logo">COURT<span>STORM</span></div>
+        <div class="loader-ring"><span></span></div>
+        <div class="loading-text" id="loading-text">正在搭建球馆与球员…</div>
+        <div class="loading-bar"><div id="loading-progress"></div></div>
+      </div>
+
+      <div id="fatal" class="fatal hidden">
+        <div>
+          <h2>无法启动 3D 场景</h2>
+          <p id="fatal-message"></p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
