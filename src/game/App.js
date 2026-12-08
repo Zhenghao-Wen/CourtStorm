@@ -89,6 +89,7 @@ export class App {
         const merged = { ...SETTINGS_DEFAULT, ...parsed };
         if (!['follow', 'high'].includes(merged.camera)) merged.camera = 'follow';
         if (!['low', 'medium', 'high'].includes(merged.quality)) merged.quality = 'medium';
+        if (!['auto', 'touch', 'keyboard'].includes(merged.inputMode)) merged.inputMode = 'auto';
         return merged;
       }
     } catch {
@@ -321,6 +322,10 @@ export class App {
     const params = new URLSearchParams(location.search);
     if (params.has('touch')) return true;
     if (params.has('notouch')) return false;
+    if (params.get('input') === 'touch') return true;
+    if (params.get('input') === 'keyboard') return false;
+    if (this.settings.inputMode === 'touch') return true;
+    if (this.settings.inputMode === 'keyboard') return false;
     return (navigator.maxTouchPoints || 0) > 0 && window.innerWidth < 1200;
   }
 
@@ -328,6 +333,10 @@ export class App {
     this.settings[key] = value;
     this.saveSettings();
     if (key === 'camera' && this.cameraRig) this.cameraRig.setMode(value);
+    if (key === 'inputMode') {
+      this.ui.setTouchVisible(this.shouldShowTouch() && !this.attract);
+      this.ui.toast('操作方式：' + (value === 'touch' ? '触屏摇杆 + 按钮' : value === 'keyboard' ? '键盘' : '自动识别'), 'info');
+    }
     if (key === 'sound') {
       if (value) this.audio.init();
       this.audio.setSoundEnabled(value);
@@ -428,6 +437,11 @@ export class App {
     }
     if (p.get('difficulty') && ['rookie', 'pro', 'allstar'].includes(p.get('difficulty'))) {
       this.settings.difficulty = p.get('difficulty');
+    }
+    if (p.get('input') && ['auto', 'touch', 'keyboard'].includes(p.get('input'))) {
+      this.settings.inputMode = p.get('input');
+      this.ui.syncSettings();
+      this.ui.setTouchVisible(this.shouldShowTouch() && !this.attract);
     }
     if (p.has('autostart')) {
       this.startGame();

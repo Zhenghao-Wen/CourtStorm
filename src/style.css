@@ -1083,6 +1083,50 @@ button {
   z-index: 3;
 }
 
+/* Desktop: keep the title on the left and the settings panel on the right so
+   all seven setting rows + the start button always fit above the fold. */
+@media (min-width: 1000px) {
+  .menu-main {
+    padding: 112px 5vw 70px;
+    max-width: 1280px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.16fr) minmax(410px, 0.84fr);
+    grid-template-areas:
+      'title settings'
+      'match settings'
+      'actions settings';
+    column-gap: 44px;
+    align-content: start;
+    align-items: start;
+  }
+  .title-wrap {
+    grid-area: title;
+  }
+  .game-title {
+    font-size: clamp(64px, 6.35vw, 116px);
+  }
+  .game-title-cn {
+    font-size: clamp(16px, 1.8vw, 24px);
+  }
+  .matchup {
+    grid-area: match;
+  }
+  .menu-settings {
+    grid-area: settings;
+    margin-top: 0;
+    width: 100%;
+    align-self: start;
+  }
+  .menu-actions {
+    grid-area: actions;
+    margin-top: 24px;
+    flex-wrap: wrap;
+  }
+  .menu-note {
+    max-width: 290px;
+  }
+}
+
 /* menu panels */
 .menu-panel {
   position: absolute;
@@ -1532,9 +1576,6 @@ button {
     gap: 6px;
     font-size: 9px;
   }
-  .action-hints {
-    display: none;
-  }
   .shot-meter {
     bottom: 150px;
     width: 64vw;
@@ -1548,10 +1589,8 @@ button {
   }
 }
 
-@media (pointer: coarse) {
-  .action-hints {
-    display: none;
-  }
+#hud.touch-mode .action-hints {
+  display: none;
 }
 
 @media (max-height: 540px) {

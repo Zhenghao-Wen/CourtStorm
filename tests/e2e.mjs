@@ -86,6 +86,17 @@ async function main() {
   await page.click('[data-close="panel-howto"]');
   assert.ok(!(await page.isVisible('#panel-howto')));
 
+  // Input mode is selectable before tip-off.
+  const inputModes = await page.evaluate(() => {
+    const out = {};
+    for (const mode of ['touch', 'keyboard', 'auto']) {
+      document.querySelector(`[data-setting="inputMode"] [data-value="${mode}"]`).click();
+      out[mode] = window.__CS__.app.settings.inputMode;
+    }
+    return out;
+  });
+  assert.deepEqual(inputModes, { touch: 'touch', keyboard: 'keyboard', auto: 'auto' });
+
   // Start through the real button, then stop the RAF so the test is
   // deterministic and cheap under software WebGL.
   await page.click('#btn-start');
@@ -106,6 +117,22 @@ async function main() {
   let st = await page.evaluate(() => window.__CS__.getState());
   assert.equal(st.state, 'live', 'tip-off should resolve to live play');
   assert.ok(st.players.length === 10);
+  const touchOnDesktop = await page.evaluate(() =>
+    !document.getElementById('touch-controls').classList.contains('hidden')
+  );
+  assert.equal(touchOnDesktop, false, 'desktop auto mode should use keyboard hints');
+  const inputRuntime = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const app = cs.app;
+    app.setSetting('inputMode', 'touch');
+    const touchShown = !document.getElementById('touch-controls').classList.contains('hidden');
+    const hintsHidden = document.getElementById('hud').classList.contains('touch-mode');
+    app.setSetting('inputMode', 'keyboard');
+    const touchHidden = document.getElementById('touch-controls').classList.contains('hidden');
+    app.setSetting('inputMode', 'auto');
+    return { touchShown, hintsHidden, touchHidden };
+  });
+  assert.ok(inputRuntime.touchShown && inputRuntime.hintsHidden && inputRuntime.touchHidden);
   await page.screenshot({ path: path.join(OUT, 'e2e-live.png') });
 
   // ---- pause ---------------------------------------------------------------

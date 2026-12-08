@@ -369,6 +369,7 @@ export const SETTINGS_DEFAULT = {
   difficulty: 'pro',
   quality: 'high',
   camera: 'follow',
+  inputMode: 'auto',
   sound: true,
   music: true,
   crowd: true,

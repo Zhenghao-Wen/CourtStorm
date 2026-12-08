@@ -287,6 +287,7 @@ export class UI {
   setTouchVisible(visible) {
     this.el.touch.classList.toggle('hidden', !visible);
     if (visible) this.el.touch.classList.add('enabled');
+    this.el.hud.classList.toggle('touch-mode', !!visible);
   }
 
   // -------------------------------------------------------------------------
