@@ -270,7 +270,7 @@ export class Game {
     this.logEvent('start', { quarter: this.quarter });
     this.audio?.whistle();
     this.ui?.toast('跳球！', 'info', `${this.teams.home.name} vs ${this.teams.away.name}`);
-    this.cameraRig?.setMode(this.settings.camera || 'follow');
+    this.cameraRig?.setMode(this.settings.camera === 'high' ? 'high' : 'third');
   }
 
   setupTipPositions() {
@@ -604,7 +604,8 @@ export class Game {
     if (!c) return;
     if (this.state !== 'live') return;
 
-    const move = this.input?.move || this.app.input.move;
+    const rawMove = this.app.input.move;
+    const move = this.screenToWorldMove(rawMove.x, rawMove.z);
     c.input.set(move.x, move.z);
     c.sprint = this.app.input.sprint && !c.charging;
 
@@ -715,10 +716,24 @@ export class Game {
     const c = this.controlled;
     if (!c) return false;
     if (this.ball.owner !== c) return false;
-    const dir = { x: this.app.input.move.x, z: this.app.input.move.z };
+    const dir = this.screenToWorldMove(this.app.input.move.x, this.app.input.move.z);
     const target = this.findBestPassTarget(c, dir);
     if (!target) return false;
     return this.requestPass(c, target);
+  }
+
+  get cameraAttackSign() {
+    const id = this.possession || this.ball?.lastTouchTeam;
+    const team = this.teams[id] || this.teams.home;
+    return team.attack;
+  }
+
+  screenToWorldMove(mx, mz) {
+    if (this.app.cameraRig?.mode === 'third') {
+      const s = this.cameraAttackSign;
+      return { x: -mz * s, z: mx * s };
+    }
+    return { x: mx, z: mz };
   }
 
   userShoot(quality = 0.8) {
@@ -1525,6 +1540,7 @@ export class Game {
   // -------------------------------------------------------------------------
   setPossession(teamId, { shotClock = 24 } = {}) {
     const prev = this.possession;
+    if (prev !== teamId) this.ai?.resetAll?.();
     this.possession = teamId;
     this.shotClock = shotClock;
     this.shotClockExpired = false;
@@ -1566,6 +1582,7 @@ export class Game {
     this.cancelCharge();
     this.ball.reset(new THREE.Vector3(spot.x, 1.2, spot.z));
     this.layoutInbound(team, spot);
+    this.ai?.resetAll?.();
     const pg = team.players[0];
     this.ball.giveTo(pg);
     this.ball.state = 'dribble';
@@ -1779,6 +1796,7 @@ export class Game {
     this.cancelCharge();
     this.pendingFreeThrows = null;
     this.layoutFreeThrows(team, shooter);
+    this.ai?.resetAll?.();
     this.ball.reset(new THREE.Vector3(shooter.pos.x, 1.2, shooter.pos.z));
     this.ball.giveTo(shooter);
     this.ball.state = 'held';

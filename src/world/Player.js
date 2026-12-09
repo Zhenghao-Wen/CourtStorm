@@ -10,6 +10,7 @@ import {
   clamp,
   damp,
   dampAngle,
+  angleDiff,
   lerp,
   smoothstep,
   TAU,
@@ -72,6 +73,7 @@ export class Player {
     this.jumpY = 0;
     this.jumpVel = 0;
     this.jumping = false;
+    this.landTimer = 0;
     this.stamina = 1;
     this.lastShotResult = null;
     this.stats = {
@@ -106,6 +108,7 @@ export class Player {
     const skinTone = SKIN_TONES[d.skin ?? 1];
     const hairTone = HAIR_TONES[d.hair ?? 0];
     this.skinColor = skinTone;
+    const fabric = this.factory.createFabricBump();
 
     this.mats = {
       skin: new THREE.MeshStandardMaterial({
@@ -119,11 +122,15 @@ export class Player {
         roughness: 0.78,
         metalness: 0.02,
         envMapIntensity: 0.3,
+        bumpMap: fabric,
+        bumpScale: 0.006,
       }),
       shorts: new THREE.MeshStandardMaterial({
         color: team.shorts,
         roughness: 0.82,
         metalness: 0.02,
+        bumpMap: fabric,
+        bumpScale: 0.006,
       }),
       trim: new THREE.MeshStandardMaterial({
         color: team.trim,
@@ -232,9 +239,25 @@ export class Player {
       polygonOffset: true,
       polygonOffsetFactor: -2,
     });
-    const chestLogo = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.13), logoMat);
-    chestLogo.position.set(0, 0.34, 0.166);
+    const chestLogo = new THREE.Mesh(new THREE.PlaneGeometry(0.115, 0.115), logoMat);
+    chestLogo.position.set(0, 0.405, 0.166);
     this.torso.add(chestLogo);
+
+    const frontTex = this.factory.createJerseyPrint(d.number, d.name, {
+      color: '#f8fbff',
+      trim: `#${new THREE.Color(team.trim).getHexString()}`,
+      back: false,
+    });
+    const frontMat = new THREE.MeshStandardMaterial({
+      map: frontTex,
+      transparent: true,
+      roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const frontNum = new THREE.Mesh(new THREE.PlaneGeometry(0.23, 0.23), frontMat);
+    frontNum.position.set(0, 0.28, 0.169);
+    this.torso.add(frontNum);
 
     // neck + head
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.1, 12), this.mats.skin);
@@ -316,7 +339,7 @@ export class Player {
       sleeveTrim.position.y = -0.12;
       shoulder.add(sleeveTrim);
 
-      const upper = new THREE.Mesh(capsule(0.06, 0.17, 10), this.mats.skin);
+      const upper = new THREE.Mesh(capsule(0.064, 0.17, 10), this.mats.skin);
       upper.position.y = -0.17;
       upper.castShadow = true;
       shoulder.add(upper);
@@ -333,7 +356,7 @@ export class Player {
       const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), this.mats.skin);
       elbowJoint.castShadow = true;
       elbow.add(elbowJoint);
-      const fore = new THREE.Mesh(capsule(0.05, 0.17, 10), this.mats.skin);
+      const fore = new THREE.Mesh(capsule(0.054, 0.17, 10), this.mats.skin);
       fore.position.y = -0.15;
       fore.castShadow = true;
       elbow.add(fore);
@@ -363,24 +386,36 @@ export class Player {
       const hip = new THREE.Group();
       hip.position.set(side * 0.105, -0.04, 0);
       this.hips.add(hip);
-      const thigh = new THREE.Mesh(capsule(0.09, 0.27, 10), this.mats.skin);
+      const thigh = new THREE.Mesh(capsule(0.095, 0.27, 10), this.mats.skin);
       thigh.position.y = -0.24;
       thigh.castShadow = true;
       hip.add(thigh);
+      // short leg creates a proper pair of basketball shorts instead of a skirt
+      const shortLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.106, 0.095, 0.21, 12), this.mats.shorts);
+      shortLeg.position.set(0, -0.12, 0);
+      shortLeg.castShadow = true;
+      hip.add(shortLeg);
+      const shortHem = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.008, 6, 14), this.mats.trim);
+      shortHem.rotation.x = Math.PI / 2;
+      shortHem.position.set(0, -0.225, 0);
+      hip.add(shortHem);
       const knee = new THREE.Group();
       knee.position.y = -0.47;
       hip.add(knee);
       const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.071, 10, 8), this.mats.skin);
       kneeJoint.castShadow = true;
       knee.add(kneeJoint);
-      const shin = new THREE.Mesh(capsule(0.072, 0.27, 10), this.mats.skin);
+      const shin = new THREE.Mesh(capsule(0.077, 0.27, 10), this.mats.skin);
       shin.position.y = -0.22;
       shin.castShadow = true;
       knee.add(shin);
       // sock
-      const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.069, 0.062, 0.12, 10), this.mats.sock);
-      sock.position.y = -0.38;
+      const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.077, 0.066, 0.26, 10), this.mats.sock);
+      sock.position.y = -0.335;
       knee.add(sock);
+      const sockStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.016, 10), this.mats.trim);
+      sockStripe.position.y = -0.215;
+      knee.add(sockStripe);
       const ankle = new THREE.Group();
       ankle.position.y = -0.46;
       knee.add(ankle);
@@ -402,6 +437,12 @@ export class Player {
       const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.06, 10), this.mats.shoe);
       collar.position.set(0, 0.03, 0.01);
       ankle.add(collar);
+      // laces
+      for (let li = 0; li < 3; li++) {
+        const lace = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.006, 0.012), this.mats.white);
+        lace.position.set(0, 0.046, 0.035 + li * 0.045);
+        ankle.add(lace);
+      }
       return { hip, knee, ankle };
     };
     this.legR = makeLeg(1);
@@ -659,6 +700,7 @@ export class Player {
       this.jumpY = 0;
       this.jumpVel = 0;
       this.jumping = false;
+      this.landTimer = 0.2;
       if (this.action?.type === 'jump') this.action = null;
       if (this.state === 'jump') this.state = 'idle';
     }
@@ -730,7 +772,12 @@ export class Player {
       target = this.action.faceAngle ?? this.facing;
     } else if (this.speed > 0.35) {
       target = Math.atan2(this.vel.x, this.vel.z);
-    } else if (ball && ball.owner && ball.owner !== this) {
+    } else if (this.hasBall) {
+      // A stationary ball-handler must face the attacking basket. Looking at
+      // their own dribbling ball made the character slowly spin in place.
+      const attack = this.team.id === 'home' ? 1 : -1;
+      target = Math.atan2(attack * 12.75 - this.pos.x, -this.pos.z);
+    } else if (ball && ball.owner) {
       target = Math.atan2(ball.owner.pos.x - this.pos.x, ball.owner.pos.z - this.pos.z);
     } else if (ball) {
       target = Math.atan2(ball.pos.x - this.pos.x, ball.pos.z - this.pos.z);
@@ -816,11 +863,37 @@ export class Player {
     t.elbowL.x = -0.28 - Math.max(0, swing) * 0.25 * loco;
     bodyY += Math.abs(Math.sin(phase * 2)) * 0.025 * loco;
 
+    // Idle breathing / weight shift keeps the characters alive while standing.
+    const isIdle = speed < 0.35 && !action;
+    if (isIdle) {
+      const b = Math.sin(this.time * 1.75 + this.number * 0.7);
+      bodyY += b * 0.004;
+      t.torso.x += b * 0.009;
+      t.shoulderR.z += b * 0.018;
+      t.shoulderL.z -= b * 0.018;
+      t.kneeR.x += 0.015;
+      t.kneeL.x += 0.015;
+      t.head.y = Math.sin(this.time * 0.9 + this.number) * 0.05;
+    }
+
+    // Heads follow the ball / basket instead of staying locked to the chest.
+    if (this.hasBall) {
+      const attack = this.team.id === 'home' ? 1 : -1;
+      const hoopAngle = Math.atan2(attack * 12.75 - this.pos.x, -this.pos.z);
+      t.head.y = clamp(angleDiff(this.facing, hoopAngle) * 0.35, -0.55, 0.55);
+    } else if (game?.ball?.owner && game.ball.owner !== this) {
+      const ballAngle = Math.atan2(
+        game.ball.owner.pos.x - this.pos.x,
+        game.ball.owner.pos.z - this.pos.z
+      );
+      t.head.y = clamp(angleDiff(this.facing, ballAngle) * 0.25, -0.4, 0.4);
+    }
+
     // Defensive stance ----------------------------------------------------
     const isDefense = this.state === 'defense';
     if (isDefense) {
       const shuffle = Math.sin(phase * 1.8) * 0.12 * (0.3 + loco);
-      bodyY -= 0.1;
+      bodyY -= 0.1 + Math.abs(Math.sin(this.time * 3.4)) * 0.006;
       t.thighR.x = -0.22 + shuffle * loco;
       t.thighL.x = -0.22 - shuffle * loco;
       t.thighR.z = 0.16;
@@ -842,7 +915,7 @@ export class Player {
 
     // Dribble stance ------------------------------------------------------
     if (dribbling) {
-      bodyY -= 0.08;
+      bodyY -= 0.08 + Math.abs(Math.sin(this.dribblePhase)) * 0.007;
       t.torso.x = 0.11 + speed * 0.01;
       t.kneeR.x = 0.34;
       t.kneeL.x = 0.34;
@@ -1001,13 +1074,20 @@ export class Player {
       }
     }
 
-    // jump offset
+    // jump offset + a short landing dip
     bodyY += this.jumpY;
+    if (this.landTimer > 0) {
+      const p = 1 - this.landTimer / 0.2;
+      bodyY -= Math.sin(p * Math.PI) * 0.055;
+      t.kneeR.x += Math.sin(p * Math.PI) * 0.35;
+      t.kneeL.x += Math.sin(p * Math.PI) * 0.3;
+    }
     this.bodyTargetY = bodyY;
     this.hipsTargetY = 0.99;
   }
 
   applyPose(dt) {
+    this.landTimer = Math.max(0, this.landTimer - dt);
     const lambda = 22;
     const k = 1 - Math.exp(-lambda * dt);
     for (const key in this.j) {

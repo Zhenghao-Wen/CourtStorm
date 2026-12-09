@@ -600,6 +600,52 @@ export class Arena {
       wall.position.set(sign * 22.5, 13, 0);
       wall.rotation.y = sign > 0 ? -Math.PI / 2 : Math.PI / 2;
       this.group.add(wall);
+
+      // A big illuminated end-wall fascia. This is the part of the building
+      // the third-person camera sees beyond the attacking basket, so it gets
+      // a proper arena billboard instead of a black wall.
+      const ad = this.factory.createAdBoard(
+        sign > 0 ? 'SHANGHAI STORM' : 'LOS ANGELES BLAZE',
+        sign > 0 ? '风暴主场 · COURTSIDE' : '烈焰客场 · NIGHT GAME',
+        sign > 0 ? '#f6c453' : '#31d7e8'
+      );
+      const board = new THREE.Mesh(
+        new THREE.PlaneGeometry(15, 3.75),
+        new THREE.MeshBasicMaterial({ map: ad, toneMapped: false })
+      );
+      board.position.set(sign * 22.26, 6.35, 0);
+      board.rotation.y = sign > 0 ? -Math.PI / 2 : Math.PI / 2;
+      this.group.add(board);
+
+      const frame = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 4.15, 15.5),
+        new THREE.MeshStandardMaterial({ color: 0x080d16, roughness: 0.4, metalness: 0.6 })
+      );
+      frame.position.set(sign * 22.42, 6.35, 0);
+      this.group.add(frame);
+
+      for (const y of [9.1, 11.4]) {
+        const strip = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 0.16, 28),
+          new THREE.MeshBasicMaterial({
+            color: sign > 0 ? 0xf6c453 : 0x31d7e8,
+            toneMapped: false,
+          })
+        );
+        strip.position.set(sign * 22.33, y, 0);
+        this.group.add(strip);
+      }
+      for (const z of [-13.5, 13.5]) {
+        const strip = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 6.5, 0.16),
+          new THREE.MeshBasicMaterial({
+            color: sign > 0 ? 0xc8102e : 0x0c4b5a,
+            toneMapped: false,
+          })
+        );
+        strip.position.set(sign * 22.33, 11.0, z);
+        this.group.add(strip);
+      }
     }
     // ceiling
     const ceiling = new THREE.Mesh(

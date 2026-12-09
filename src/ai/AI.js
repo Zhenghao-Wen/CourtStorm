@@ -47,6 +47,23 @@ export class AI {
     }
   }
 
+  resetAll() {
+    for (const p of this.game.allPlayers) {
+      if (!p.ai) continue;
+      p.ai.think = rand(this.game.rng, 0.05, 0.3);
+      p.ai.drive = 0;
+      p.ai.holdTime = 0;
+      p.ai.spot = null;
+      p.ai.spotTimer = 0;
+      p.ai.cut = 0;
+      p.ai.screen = 0;
+      p.input.set(0, 0);
+      p.sprint = false;
+    }
+    this.lastPossession = null;
+    this.assignmentTimer = 0;
+  }
+
   resetPlayerAI(p) {
     if (!p.ai) return;
     p.ai.think = rand(this.game.rng, 0, 0.2);
@@ -174,6 +191,12 @@ export class AI {
     ai.passCd -= dt;
     ai.cutTimer -= dt;
     ai.screenCd -= dt;
+
+    if (!p.hasBall) {
+      ai.holdTime = 0;
+      if (ai.drive > 0) ai.drive = 0;
+      if (ai.spot && g.ball.state !== 'shot') ai.spot = null;
+    }
 
     if (p.action?.type === 'shoot' || p.action?.type === 'pass' || p.action?.type === 'steal') {
       p.input.set(0, 0);
@@ -309,101 +332,156 @@ export class AI {
     const defender = this.nearestOpponent(p);
     const defDist = defender ? dist2D(p.pos.x, p.pos.z, defender.pos.x, defender.pos.z) : 99;
     const diff = g.difficulty;
+    ai.holdTime = (ai.holdTime || 0) + dt;
 
-    // keep the 3-second rule in mind
+    // Leave the paint before the 3-second count becomes a turnover.
     if (g.paintTimers?.get(p) > 1.9) {
-      this.steer(p, hoop.x - attack * 5.2, p.pos.z > 0 ? 3.6 : -3.6, 1);
+      this.steer(p, hoop.x - attack * 5.4, p.pos.z > 0 ? 3.8 : -3.8, 1);
+      ai.spot = null;
       return;
     }
 
-    if (ai.think > 0) {
-      // continuing a drive
-      if (ai.drive > 0) {
-        ai.drive -= dt;
-        const lane = this.laneClear(p, hoop);
-        if (lane || ai.drive > 1.4) {
-          this.steer(p, hoop.x - attack * 0.9, p.pos.z * 0.4, 1, 1.05);
-          if (dist < 2.6 && !p.action) {
-            g.requestShot(p, { ai: true, releaseQuality: rand(g.rng, 0.45, 0.95) });
-            ai.drive = 0;
-          }
-        } else {
-          ai.drive = 0;
+    // ----- continue an in-progress drive --------------------------------
+    if (ai.drive > 0) {
+      ai.drive -= dt;
+      const targetZ = clamp(ai.driveZ ?? p.pos.z * 0.4, -4.2, 4.2);
+      this.steer(p, hoop.x - attack * 0.85, targetZ, true, 1.05);
+      if (dist < 2.9) {
+        if (!p.action) {
+          g.requestShot(p, {
+            ai: true,
+            releaseQuality: clamp(rand(g.rng, 0.5, 0.98), 0, 1),
+          });
+          ai.holdTime = 0;
+          ai.spot = null;
         }
-      } else {
-        // keep spacing/moving
-        const side = p.pos.z >= 0 ? 1 : -1;
-        const driveTarget = defender && defDist < 2.2
-          ? { x: p.pos.x, z: p.pos.z + side * 1.2 }
-          : { x: p.pos.x + attack * 0.8, z: p.pos.z };
-        this.steer(p, driveTarget.x, driveTarget.z, 0, 0.55);
-      }
-      return;
-    }
-
-    ai.think = (0.22 + rand(g.rng, 0, 0.18)) * diff.aiReact;
-    const evalShot = g.evaluateShot(p);
-    const pressure = defDist < 1.5;
-    const shotClockLow = g.shotClock < 5.5;
-
-    // 1. Open look -> shoot
-    if (
-      !p.action &&
-      (evalShot.quality > 0.47 - (diff.key === 'allstar' ? 0.04 : 0) ||
-        (shotClockLow && evalShot.quality > 0.22) ||
-        (evalShot.quality > 0.36 && dist < 4.8))
-    ) {
-      if (dist > 1.6 || p.role === 'C' || p.role === 'PF') {
-        g.requestShot(p, {
-          ai: true,
-          releaseQuality: clamp(rand(g.rng, 0.45, 1), 0, 1),
-        });
-        ai.think = 0.6;
+        ai.drive = 0;
         return;
       }
-    }
-
-    // 2. Drive if the lane is there
-    if (!p.action && defDist < 2.8 && this.laneClear(p, hoop) && dist > 2.6) {
-      ai.drive = rand(g.rng, 0.9, 1.9);
-      ai.think = 0.3;
-      this.steer(p, hoop.x - attack * 0.9, p.pos.z * 0.45, 1, 1.05);
+      if (ai.drive <= 0) {
+        ai.drive = 0;
+        ai.think = 0;
+        return;
+      }
       return;
     }
 
-    // 3. Pass under pressure
+    // ----- low-frequency decision tick -----------------------------------
+    const clock = g.shotClock;
+    const pressure = defDist < 1.65;
+    const open = defDist > 2.35;
+    const lane = this.laneClear(p, hoop);
+    const evalShot = g.evaluateShot(p, { releaseQuality: 0.72 });
+    const urgency = clock < 5 ? 1 : clock < 9 ? 0.65 : 0;
+
+    if (ai.think > 0) {
+      // Keep executing the last movement plan instead of re-rolling a new
+      // random target every frame (which used to make the AI wander in circles).
+      if (ai.spot) this.steer(p, ai.spot.x, ai.spot.z, false, 0.8);
+      else {
+        p.input.set(0, 0);
+        p.sprint = false;
+      }
+      return;
+    }
+    ai.think = (0.18 + rand(g.rng, 0, 0.12)) * diff.aiReact;
+
+    // ----- must get a shot up -------------------------------------------
+    const mustShoot =
+      clock < 2.4 ||
+      (clock < 4.8 && evalShot.quality > 0.16) ||
+      (ai.holdTime > 10.5 && dist < 7.2);
+    if (!p.action && mustShoot) {
+      g.requestShot(p, {
+        ai: true,
+        releaseQuality: clamp(rand(g.rng, 0.4, 0.92), 0, 1),
+      });
+      ai.holdTime = 0;
+      ai.spot = null;
+      return;
+    }
+    // Stalling too long: force a rim attack rather than a deep heave.
+    if (!p.action && (ai.holdTime > 7.8 || clock < 6.5) && dist > 2.5) {
+      const side = defender ? (p.pos.z >= defender.pos.z ? 1 : -1) : (p.pos.z >= 0 ? 1 : -1);
+      ai.drive = rand(g.rng, 0.9, 1.5);
+      ai.driveZ = clamp(p.pos.z + side * rand(g.rng, 1.0, 2.4), -4.4, 4.4);
+      ai.spot = null;
+      this.steer(p, hoop.x - attack * 0.85, ai.driveZ, true, 1.05);
+      return;
+    }
+
+    // ----- take a good look ---------------------------------------------
+    const shootThreshold = 0.44 - urgency * 0.12;
+    if (
+      !p.action &&
+      dist > 1.55 &&
+      (evalShot.quality > shootThreshold ||
+        (open && evalShot.quality > 0.33) ||
+        (dist < 4.8 && evalShot.quality > 0.3))
+    ) {
+      g.requestShot(p, {
+        ai: true,
+        releaseQuality: clamp(rand(g.rng, 0.45, 0.98), 0, 1),
+      });
+      ai.holdTime = 0;
+      ai.spot = null;
+      return;
+    }
+
+    // Close to the rim: finish instead of circling.
+    if (!p.action && dist < 2.7) {
+      g.requestShot(p, {
+        ai: true,
+        releaseQuality: clamp(rand(g.rng, 0.5, 1), 0, 1),
+      });
+      ai.holdTime = 0;
+      ai.spot = null;
+      return;
+    }
+
+    // ----- attack the rim ------------------------------------------------
+    const driveUrgency = clock < 9 || ai.holdTime > 5.2 || urgency > 0;
+    if (!p.action && dist > 2.5 && (lane || pressure || driveUrgency)) {
+      const side = defender ? (p.pos.z >= defender.pos.z ? 1 : -1) : (p.pos.z >= 0 ? 1 : -1);
+      ai.drive = rand(g.rng, 0.9, 1.7);
+      ai.driveZ = clamp(p.pos.z + side * rand(g.rng, 1.0, 2.4), -4.4, 4.4);
+      ai.spot = null;
+      this.steer(p, hoop.x - attack * 0.85, ai.driveZ, true, 1.05);
+      return;
+    }
+
+    // ----- pass out of pressure only when it actually creates an advantage
     if (pressure && ai.passCd <= 0 && !p.action) {
       const target = g.findBestPassTarget(p);
       if (target) {
         const targetOpen = this.openness(target);
-        if (targetOpen > 0.5 || shotClockLow) {
+        if (targetOpen > 0.9 || (clock < 6 && targetOpen > 0.55)) {
           g.requestPass(p, target);
-          ai.passCd = 1.2;
-          ai.think = 0.55;
+          ai.passCd = 1.4;
+          ai.think = 0.5;
+          ai.spot = null;
           return;
         }
       }
     }
 
-    // 4. Probe / dribble to a better spot
-    const openSide = defender ? (p.pos.z >= defender.pos.z ? 1 : -1) : (p.pos.z >= 0 ? 1 : -1);
+    // ----- advance the ball / create a stable perimeter angle -----------
     if (dist > 8.5) {
-      this.steer(p, hoop.x - attack * 7.6, openSide * 1.6, 1, 0.95);
-    } else if (pressure) {
-      // retreat dribble / create space
-      this.steer(p, p.pos.x - attack * 1.2, p.pos.z + openSide * 1.6, 0, 0.9);
-      if (ai.screenCd <= 0) {
-        g.callScreen(team.id, p);
-        ai.screenCd = 6;
-      }
-    } else {
-      const wingX = hoop.x - attack * rand(g.rng, 5.6, 7.4);
-      const wingZ = openSide * rand(g.rng, 2.2, 5.4);
-      this.steer(p, wingX, wingZ, 0, 0.6);
-      if (shotClockLow && ai.think <= 0.02) {
-        // desperate shot happens next think
-      }
+      this.steer(p, hoop.x - attack * 7.3, clamp(p.pos.z, -3.2, 3.2), true, 0.95);
+      ai.spot = null;
+      return;
     }
+
+    if (!ai.spot || ai.spotTimer <= 0 || dist2D(p.pos.x, p.pos.z, ai.spot.x, ai.spot.z) < 0.75) {
+      const side = defender ? (p.pos.z >= defender.pos.z ? 1 : -1) : (p.pos.z >= 0 ? 1 : -1);
+      ai.spot = {
+        x: hoop.x - attack * rand(g.rng, 5.2, 7.6),
+        z: clamp(side * rand(g.rng, 2.2, 5.3), -6.4, 6.4),
+      };
+      ai.spotTimer = rand(g.rng, 1.5, 2.6);
+    }
+    ai.spotTimer -= dt;
+    this.steer(p, ai.spot.x, ai.spot.z, false, 0.8);
   }
 
   laneClear(p, hoop) {

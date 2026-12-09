@@ -117,6 +117,8 @@ async function main() {
   let st = await page.evaluate(() => window.__CS__.getState());
   assert.equal(st.state, 'live', 'tip-off should resolve to live play');
   assert.ok(st.players.length === 10);
+  const cameraMode = await page.evaluate(() => window.__CS__.app.cameraRig.mode);
+  assert.equal(cameraMode, 'third', 'third-person follow should be the default camera');
   const touchOnDesktop = await page.evaluate(() =>
     !document.getElementById('touch-controls').classList.contains('hidden')
   );
@@ -166,10 +168,65 @@ async function main() {
   assert.equal(st.controlled, '陈昊');
   assert.equal(st.ballOwner, '陈昊');
   const beforeX = st.players.find((p) => p.name === '陈昊').x;
-  await page.evaluate(() => window.__CS__.drive(1, 0, 0.7));
+  // In the third-person camera, screen-up means toward the attacked basket.
+  await page.evaluate(() => window.__CS__.drive(0, -1, 0.7));
   st = await page.evaluate(() => window.__CS__.getState());
   const afterX = st.players.find((p) => p.name === '陈昊').x;
-  assert.ok(afterX > beforeX + 1, 'WASD-style drive should move the ball-handler');
+  assert.ok(afterX > beforeX + 1, 'WASD screen-up should advance the ball-handler');
+
+  // A stationary ball-handler must not slowly rotate in place.
+  const spin = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    const oldAI = g.ai.update;
+    g.ai.update = () => {};
+    g.allPlayers.forEach((p, i) => {
+      if (p !== g.teams.home.players[0]) p.setPosition(-13 + (i % 2) * 2, -6.5 + (i % 4) * 4);
+      p.vel.set(0, 0, 0);
+    });
+    cs.setHomeBall(7.0, 0.4);
+    g.controlled.vel.set(0, 0, 0);
+    cs.advance(0.8);
+    const pg = g.controlled;
+    const f0 = pg.facing;
+    cs.advance(1.2);
+    const delta = Math.abs(Math.atan2(Math.sin(pg.facing - f0), Math.cos(pg.facing - f0)));
+    g.ai.update = oldAI;
+    return {
+      delta,
+      samePlayer: g.controlled === pg,
+      possession: g.possession,
+      state: g.state,
+    };
+  });
+  assert.ok(spin.samePlayer && spin.possession === 'home' && spin.state === 'live');
+  assert.ok(spin.delta < 0.2, `idle ball-handler spin should be near zero, got ${spin.delta}`);
+
+  // Away ball-handlers must face their own attacking basket too. The old
+  // mirrored x term pointed them away from the rim while standing still.
+  const awayFace = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    const oldAI = g.ai.update;
+    g.ai.update = () => {};
+    g.allPlayers.forEach((p, i) => {
+      if (p !== g.teams.away.players[0]) p.setPosition(-14 + (i % 3) * 4, -8 + (i % 5) * 2);
+    });
+    const pg = g.teams.away.players[0];
+    pg.setPosition(0.5, 3.5);
+    g.state = 'live';
+    g.possession = 'away';
+    g.shotClock = 20;
+    g.ball.reset({ x: 0.5, y: 1.2, z: 3.5 });
+    g.ball.giveTo(pg);
+    cs.advance(0.9);
+    const want = Math.atan2(-12.75 - pg.pos.x, -pg.pos.z);
+    const delta = Math.abs(Math.atan2(Math.sin(pg.facing - want), Math.cos(pg.facing - want)));
+    g.ai.update = oldAI;
+    return { delta, hasBall: pg.hasBall };
+  });
+  assert.ok(awayFace.hasBall, 'away ball-handler should keep possession');
+  assert.ok(awayFace.delta < 0.25, `away ball-handler should face its own rim, got ${awayFace.delta}`);
 
   // ---- charge meter + shot -------------------------------------------------
   await page.evaluate(() => window.__CS__.setHomeBall(7.0, 0));
@@ -314,6 +371,16 @@ async function main() {
   assert.equal(rematch.state, 'live');
   assert.equal(rematch.quarter, 1);
   assert.ok(rematch.endHidden && rematch.hudVisible);
+
+  // Computer-vs-computer sanity check: the AI must actually generate shots.
+  const ai = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    cs.autoplay(true);
+    cs.advance(32);
+    return { shots: g.stats.shots, state: g.state, quarter: g.quarter };
+  });
+  assert.ok(ai.shots >= 2, `AI should generate multiple shots, got ${ai.shots}`);
   await page.close();
 
   // ---- mobile / touch ------------------------------------------------------

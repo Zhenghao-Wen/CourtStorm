@@ -368,7 +368,7 @@ export const SETTINGS_DEFAULT = {
   quarterMinutes: 4,
   difficulty: 'pro',
   quality: 'high',
-  camera: 'follow',
+  camera: 'third',
   inputMode: 'auto',
   sound: true,
   music: true,

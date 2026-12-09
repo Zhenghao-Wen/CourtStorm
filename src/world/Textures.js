@@ -428,6 +428,28 @@ export class TextureFactory {
     return { map, roughnessMap, canvas: c };
   }
 
+  createFabricBump() {
+    const S = 512;
+    const c = makeCanvas(S, S);
+    const ctx = ctx2d(c);
+    const rng = makeRng(0xfab71c);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, S, S);
+    // fine woven cloth noise + a few diagonal threads
+    for (let i = 0; i < 16000; i++) {
+      const v = Math.floor(rand(rng, 60, 200));
+      ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
+      const x = rng() * S;
+      const y = rng() * S;
+      ctx.fillRect(x, y, rand(rng, 1, 3), 1);
+    }
+    for (let y = 0; y < S; y += 4) {
+      ctx.fillStyle = 'rgba(255,255,255,0.045)';
+      ctx.fillRect(0, y, S, 1);
+    }
+    return this.tex(c, { srgb: false, repeat: [3, 3], wrap: THREE.RepeatWrapping });
+  }
+
   // -------------------------------------------------------------------------
   // Basketball
   // -------------------------------------------------------------------------

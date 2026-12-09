@@ -1,5 +1,5 @@
-// Top-down broadcast camera that follows the action. Also provides the slow
-// orbit used behind the main menu.
+// Third-person follow camera behind the human player, plus the high broadcast
+// view and the slow menu orbit.
 import * as THREE from 'three';
 import { clamp, damp } from '../utils/math.js';
 
@@ -7,6 +7,8 @@ export class CameraRig {
   constructor(camera) {
     this.camera = camera;
     this.mode = 'intro';
+    this.thirdSign = 1;
+    this.thirdSnap = true;
     this.focus = new THREE.Vector3(0, 0, 0);
     this.desiredFocus = new THREE.Vector3(0, 0, 0);
     this.look = new THREE.Vector3(0, 1, 0);
@@ -27,6 +29,7 @@ export class CameraRig {
     if (mode === this.mode) return;
     this.mode = mode;
     this.transition = 0;
+    if (mode === 'third') this.thirdSnap = true;
   }
 
   setZoom(z) {
@@ -53,6 +56,13 @@ export class CameraRig {
       desiredLook.set(0, 1.2, 0);
       cam.position.lerp(desiredPos, 1 - Math.exp(-1.8 * dt));
       this.look.lerp(desiredLook, 1 - Math.exp(-2.5 * dt));
+      cam.lookAt(this.look);
+      return;
+    }
+
+    if (this.mode === 'third' && game) {
+      this.updateThirdPerson(dt, game);
+      this.applyShake(dt);
       cam.lookAt(this.look);
       return;
     }
@@ -134,6 +144,76 @@ export class CameraRig {
       }
     }
 
+    this.applyShake(dt);
+    cam.lookAt(this.look);
+  }
+
+  updateThirdPerson(dt, game) {
+    const cam = this.camera;
+    const ball = game.ball;
+    const controlled = game.controlled;
+    const sign = game.cameraAttackSign || 1;
+
+    // Focus the human player, but keep the ball in frame on defense and when
+    // a shot or pass is in the air.
+    let fx = controlled?.pos.x ?? ball.pos.x;
+    let fz = controlled?.pos.z ?? ball.pos.z;
+    if (ball.state === 'shot' || ball.state === 'pass') {
+      fx = fx * 0.35 + ball.pos.x * 0.65;
+      fz = fz * 0.35 + ball.pos.z * 0.65;
+    } else if (controlled && game.possession === 'away' && ball.owner) {
+      fx = fx * 0.7 + ball.owner.pos.x * 0.3;
+      fz = fz * 0.7 + ball.owner.pos.z * 0.3;
+    }
+
+    const snap = this.thirdSnap || sign !== this.thirdSign;
+    this.thirdSnap = false;
+    this.thirdSign = sign;
+    if (snap) {
+      this.desiredFocus.set(fx, 0, fz);
+    } else {
+      this.desiredFocus.x = damp(this.desiredFocus.x, fx, 5.5, dt);
+      this.desiredFocus.z = damp(this.desiredFocus.z, fz, 5.5, dt);
+    }
+
+    // Keep the camera inside the building and pull it in near a baseline.
+    const backLimit = sign > 0 ? this.desiredFocus.x + 18.2 : 18.2 - this.desiredFocus.x;
+    const baseDist = 9.4;
+    const dist = clamp(Math.min(baseDist, backLimit - 0.8), 3.4, baseDist);
+    const height = 6.4 + (baseDist - dist) * 0.28;
+    const ahead = 4.4;
+
+    const desiredPos = new THREE.Vector3(
+      this.desiredFocus.x - sign * dist,
+      height,
+      this.desiredFocus.z
+    );
+    const desiredLook = new THREE.Vector3(
+      this.desiredFocus.x + sign * ahead,
+      1.25,
+      this.desiredFocus.z
+    );
+
+    if (snap) {
+      cam.position.copy(desiredPos);
+      this.look.copy(desiredLook);
+    } else {
+      cam.position.x = damp(cam.position.x, desiredPos.x, 4.6, dt);
+      cam.position.y = damp(cam.position.y, desiredPos.y, 4.6, dt);
+      cam.position.z = damp(cam.position.z, desiredPos.z, 4.6, dt);
+      this.look.x = damp(this.look.x, desiredLook.x, 6.5, dt);
+      this.look.y = damp(this.look.y, desiredLook.y, 6.5, dt);
+      this.look.z = damp(this.look.z, desiredLook.z, 6.5, dt);
+    }
+    const fov = 55;
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  applyShake(dt) {
+    const cam = this.camera;
     if (this.shake > 0.001) {
       const s = this.shake * 0.06;
       cam.position.x += (Math.random() - 0.5) * s;
@@ -141,6 +221,5 @@ export class CameraRig {
       cam.position.z += (Math.random() - 0.5) * s;
       this.shake *= Math.exp(-7 * dt);
     }
-    cam.lookAt(this.look);
   }
 }

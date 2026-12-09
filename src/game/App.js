@@ -87,7 +87,7 @@ export class App {
       if (raw) {
         const parsed = JSON.parse(raw);
         const merged = { ...SETTINGS_DEFAULT, ...parsed };
-        if (!['follow', 'high'].includes(merged.camera)) merged.camera = 'follow';
+        if (!['third', 'high'].includes(merged.camera)) merged.camera = 'third';
         if (!['low', 'medium', 'high'].includes(merged.quality)) merged.quality = 'medium';
         if (!['auto', 'touch', 'keyboard'].includes(merged.inputMode)) merged.inputMode = 'auto';
         return merged;
@@ -332,7 +332,9 @@ export class App {
   setSetting(key, value) {
     this.settings[key] = value;
     this.saveSettings();
-    if (key === 'camera' && this.cameraRig) this.cameraRig.setMode(value);
+    if (key === 'camera' && this.cameraRig) {
+      this.cameraRig.setMode(value === 'high' ? 'high' : 'third');
+    }
     if (key === 'inputMode') {
       this.ui.setTouchVisible(this.shouldShowTouch() && !this.attract);
       this.ui.toast('操作方式：' + (value === 'touch' ? '触屏摇杆 + 按钮' : value === 'keyboard' ? '键盘' : '自动识别'), 'info');
@@ -353,11 +355,11 @@ export class App {
       this.togglePause();
     });
     this.input.on('camera', () => {
-      const order = ['follow', 'high'];
-      const idx = order.indexOf(this.settings.camera);
+      const order = ['third', 'high'];
+      const idx = Math.max(0, order.indexOf(this.settings.camera));
       const next = order[(idx + 1) % order.length];
       this.setSetting('camera', next);
-      this.ui.toast(`视角：${next === 'follow' ? '跟随俯视' : '高空俯视'}`, 'info');
+      this.ui.toast(`视角：${next === 'third' ? '第三人称跟随' : '高空俯视'}`, 'info');
     });
     this.input.on('mute', () => {
       this.setSetting('sound', !this.settings.sound);
@@ -437,6 +439,11 @@ export class App {
     }
     if (p.get('difficulty') && ['rookie', 'pro', 'allstar'].includes(p.get('difficulty'))) {
       this.settings.difficulty = p.get('difficulty');
+    }
+    if (p.get('camera') && ['third', 'high'].includes(p.get('camera'))) {
+      this.settings.camera = p.get('camera');
+      this.ui.syncSettings();
+      if (!this.attract) this.cameraRig.setMode(this.settings.camera);
     }
     if (p.get('input') && ['auto', 'touch', 'keyboard'].includes(p.get('input'))) {
       this.settings.inputMode = p.get('input');
