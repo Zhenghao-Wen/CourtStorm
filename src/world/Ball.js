@@ -144,15 +144,32 @@ export class Ball {
     points,
     hoopSign,
     shotType = 'jumper',
+    apexHeight = null,
     speedScale = 1,
   }) {
     this.release();
     const start = this.pos.clone();
     const dist = Math.hypot(target.x - start.x, target.z - start.z);
-    const t = clamp(flightTime ?? dist * 0.06 + 0.56, 0.42, 1.35);
-    const vx = (target.x - start.x) / t;
-    const vz = (target.z - start.z) / t;
-    const vy = (target.y - start.y + 0.5 * GRAVITY * t * t) / t;
+    let t;
+    let vx;
+    let vz;
+    let vy;
+    if (apexHeight && apexHeight > Math.max(start.y, target.y) + 0.08) {
+      // Solve a true ballistic arc with a deliberate apex. This produces a
+      // much more natural rainbow shot than a fixed flight time.
+      const apex = Math.max(apexHeight, start.y + 0.3, target.y + 0.25);
+      vy = Math.sqrt(2 * GRAVITY * (apex - start.y));
+      const tUp = vy / GRAVITY;
+      const tDown = Math.sqrt(Math.max(0.02, (2 * (apex - target.y)) / GRAVITY));
+      t = clamp(tUp + tDown, 0.3, 1.9);
+      vx = (target.x - start.x) / t;
+      vz = (target.z - start.z) / t;
+    } else {
+      t = clamp(flightTime ?? dist * 0.06 + 0.56, 0.42, 1.35);
+      vx = (target.x - start.x) / t;
+      vz = (target.z - start.z) / t;
+      vy = (target.y - start.y + 0.5 * GRAVITY * t * t) / t;
+    }
     this.vel.set(vx * speedScale, vy * speedScale, vz * speedScale);
     this.state = 'shot';
     this.shot = {

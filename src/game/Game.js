@@ -91,6 +91,7 @@ export class Game {
     this.lastPass = null;
     this.screenCooldown = 0;
     this.passAlleyOop = false;
+    this.alleyOopCooldown = 0;
     this.fastBreak = null;
     this.deadTimer = 0;
     this.inboundTimer = 0;
@@ -736,9 +737,9 @@ export class Game {
     this.charge.active = false;
     this.charge.player = null;
     const center = 0.705;
-    let quality = 1 - clamp(Math.abs(value - center) / 0.46, 0, 1);
-    quality = 0.08 + quality * 0.92;
-    if (value < 0.34) quality *= 0.65;
+    let quality = 1 - clamp(Math.abs(value - center) / 0.56, 0, 1);
+    quality = 0.16 + quality * 0.84;
+    if (value < 0.3) quality *= 0.8;
     if (auto) quality = 0.1;
     this.charge.value = 0;
     this.ui?.setCharge(false, 0);
@@ -877,28 +878,31 @@ export class Game {
     }
     let base;
     if (kind === 'layup' || kind === 'dunk' || kind === 'eurostep') {
-      base = 0.55 + player.attrs.layup * 0.0038 + (kind === 'dunk' ? 0.035 : kind === 'eurostep' ? 0.02 : 0);
+      base =
+        0.62 +
+        player.attrs.layup * 0.0038 +
+        (kind === 'dunk' ? 0.06 : kind === 'eurostep' ? 0.03 : 0);
     } else if (three) {
-      base = 0.1 + player.attrs.three * 0.0041;
-      base -= Math.max(0, dist - 7.24) * 0.022;
+      base = 0.17 + player.attrs.three * 0.0044;
+      base -= Math.max(0, dist - 7.24) * 0.018;
     } else if (dist < 4.8) {
-      base = 0.24 + player.attrs.mid * 0.0045;
-      base -= Math.max(0, dist - 2.4) * 0.018;
+      base = 0.29 + player.attrs.mid * 0.005;
+      base -= Math.max(0, dist - 2.4) * 0.015;
     } else {
-      base = 0.16 + player.attrs.mid * 0.0042;
-      base -= Math.max(0, dist - 4.8) * 0.02;
+      base = 0.2 + player.attrs.mid * 0.0048;
+      base -= Math.max(0, dist - 4.8) * 0.018;
     }
     let contest = 0;
-    if (defDist < 1.35) contest = 0.2;
-    else if (defDist < 2.1) contest = 0.12;
-    else if (defDist < 3.0) contest = 0.05;
-    if (def?.jumpY > 0.18) contest += 0.055;
+    if (defDist < 1.35) contest = 0.17;
+    else if (defDist < 2.1) contest = 0.09;
+    else if (defDist < 3.0) contest = 0.03;
+    if (def?.jumpY > 0.18) contest += 0.05;
     base -= contest;
-    if (player.speed > 2.4) base -= 0.055;
-    base += (releaseQuality - 0.5) * 0.22;
-    base -= (1 - player.stamina) * 0.07;
+    if (player.speed > 2.4) base -= 0.04;
+    base += (releaseQuality - 0.5) * 0.28;
+    base -= (1 - player.stamina) * 0.05;
     if (player.team.id === 'away' && !player.controlled) base *= this.difficulty.aiShot;
-    const quality = clamp(base, 0.03, 0.96);
+    const quality = clamp(base, 0.04, 0.97);
     return { quality, dist, three, contest, def, defDist };
   }
 
@@ -961,11 +965,14 @@ export class Game {
       let mag = 0.24 + (1 - releaseQuality) * 0.32 + this.rng() * 0.16;
       if (releaseQuality < 0.18) mag += 0.28;
       const ang = this.rng() * TAU;
-      target = new THREE.Vector3(
-        hoopX + Math.cos(ang) * mag * 0.9,
-        COURT.rimHeight,
-        Math.sin(ang) * mag
-      );
+      let tx = hoopX + Math.cos(ang) * mag * 0.9;
+      let tz = Math.sin(ang) * mag;
+      // Keep misses on the court side of the backboard so rebounds stay live
+      // instead of constantly flying out of bounds.
+      if (attack > 0) tx = Math.min(tx, hoopX + 0.12);
+      else tx = Math.max(tx, hoopX - 0.12);
+      tz = clamp(tz, -0.72, 0.72);
+      target = new THREE.Vector3(tx, COURT.rimHeight, tz);
     }
     const flightTime =
       kind === 'dunk'
@@ -975,6 +982,12 @@ export class Game {
           : kind === 'eurostep'
             ? 0.48
             : 0.58 + Math.min(0.55, dist * 0.045);
+    const apexHeight =
+      kind === 'dunk'
+        ? Math.max(3.55, COURT.rimHeight + 0.45)
+        : kind === 'layup' || kind === 'eurostep'
+          ? Math.max(3.7, COURT.rimHeight + 0.65)
+          : COURT.rimHeight + 1.15 + clamp(dist * 0.028, 0, 0.4);
 
     player.beginShot(kind);
     player.action.faceAngle = Math.atan2(hoopX - player.pos.x, -player.pos.z);
@@ -987,6 +1000,7 @@ export class Game {
       willMake,
       target,
       flightTime,
+      apexHeight,
       releaseQuality,
       makeChance,
       three,
@@ -1074,6 +1088,7 @@ export class Game {
     this.ball.launchShot({
       target: data.target,
       flightTime: data.flightTime,
+      apexHeight: data.apexHeight,
       shooter: player,
       points: data.points,
       hoopSign: attack,
@@ -1176,8 +1191,23 @@ export class Game {
     const hoopX = target.team.attack * COURT.rimX;
     const towardRim =
       (hoopX - target.pos.x) * target.vel.x + -target.pos.z * target.vel.z > 0.4;
-    const nearRim = dist2D(target.pos.x, target.pos.z, hoopX, 0) < 4.2;
-    const alleyOop = !target.action && nearRim && (towardRim || target.speed > 4.4) && this.rng() < 0.65;
+    const nearRim = dist2D(target.pos.x, target.pos.z, hoopX, 0) < 2.9;
+    let targetDefDist = 99;
+    for (const o of this.allPlayers) {
+      if (o.team === target.team) continue;
+      targetDefDist = Math.min(
+        targetDefDist,
+        dist2D(o.pos.x, o.pos.z, target.pos.x, target.pos.z)
+      );
+    }
+    const alleyOop =
+      !target.action &&
+      nearRim &&
+      targetDefDist > 1.5 &&
+      (towardRim || target.speed > 4.6) &&
+      this.gameTime > this.alleyOopCooldown &&
+      this.rng() < 0.3;
+    if (alleyOop) this.alleyOopCooldown = this.gameTime + 12;
     player.beginPass(angle);
     player.pendingPass = { receiver: target, alleyOop };
     this.passAlleyOop = alleyOop;
@@ -2137,7 +2167,7 @@ export class Game {
       return;
     }
     shooter.beginShot('freeThrow');
-    const makeChance = clamp(0.7 + (shooter.attrs.mid - 65) * 0.0045, 0.55, 0.93);
+    const makeChance = clamp(0.8 + (shooter.attrs.mid - 65) * 0.004, 0.66, 0.94);
     const willMake = this.rng() < makeChance;
     const attack = shooter.team.attack;
     const hoopX = attack * COURT.rimX;
@@ -2152,6 +2182,7 @@ export class Game {
       willMake,
       target,
       flightTime: 0.74,
+      apexHeight: COURT.rimHeight + 1.0,
       releaseQuality: 0.7,
       makeChance,
       three: false,

@@ -642,7 +642,7 @@ export class Player {
     if (this.jumping) return;
     if (this.action && this.action.type !== 'jump') return;
     this.jumping = true;
-    this.jumpVel = 4.35 * power;
+    this.jumpVel = 5.35 * power;
     this.action = {
       type: 'jump',
       kind,
@@ -722,7 +722,7 @@ export class Player {
       this.jumpY = Math.max(0, this.jumpY - dt * 6);
       return;
     }
-    this.jumpVel -= 13.5 * dt;
+    this.jumpVel -= 13.0 * dt;
     this.jumpY += this.jumpVel * dt;
     if (this.jumpY <= 0) {
       this.jumpY = 0;
@@ -1015,15 +1015,15 @@ export class Player {
           t.thighL.x = -0.1;
         } else {
           const jump = Math.sin(Math.PI * clamp((action.t - 0.02) / (action.duration - 0.02), 0, 1));
-          bodyY += jump * (isDunk ? 0.62 : isLayup ? 0.5 : isEuro ? 0.4 : 0.3);
+          bodyY += jump * (isDunk ? 1.0 : isLayup ? 0.78 : isEuro ? 0.72 : 0.65);
           if (isStep) {
-            bodyY += jump * 0.18;
+            bodyY += jump * 0.38;
             t.torso.x -= 0.12 * ease;
             t.thighR.x = -0.45;
             t.thighL.x = 0.1;
           }
           if (isEuro) {
-            bodyY += jump * 0.45;
+            bodyY += jump * 0.12;
             t.torso.z = 0.24;
             t.thighR.x = -0.85;
             t.thighL.x = 0.2;
