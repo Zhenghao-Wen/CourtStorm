@@ -101,8 +101,11 @@ async function main() {
   // deterministic and cheap under software WebGL.
   await page.click('#btn-start');
   await page.evaluate(() => {
-    window.__CS__.app.running = false;
-    window.__CS__.game.state;
+    const cs = window.__CS__;
+    cs.app.running = false;
+    // deterministic logic tests: keep automatic highlight replays out of the
+    // way, then exercise the replay system explicitly below.
+    cs.game.settings.replays = false;
   });
   const step = async (seconds) =>
     page.evaluate((s) => {
@@ -255,14 +258,95 @@ async function main() {
   assert.equal(shotState.action, 'shoot');
   await step(3.0);
 
+  // ---- pump fake / step-back / replay --------------------------------------
+  const pump = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.setHomeBall(7.0, 0);
+    cs.advance(0.3);
+    return { shots: cs.game.stats.shots };
+  });
+  await page.keyboard.press('Space');
+  const pumpResult = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.advance(0.1);
+    return { action: cs.game.controlled?.action?.type ?? null, shots: cs.game.stats.shots };
+  });
+  assert.equal(pumpResult.action, 'pumpfake', 'a quick tap should pump fake');
+  assert.equal(pumpResult.shots, pump.shots, 'a pump fake must not count as a shot');
+  await page.evaluate(() => window.__CS__.advance(0.8));
+
+  const stepback = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.setHomeBall(6.0, 0);
+    cs.advance(0.2);
+    const before = cs.game.stats.shots;
+    if (cs.game.controlled?.action) return { kind: null };
+    cs.game.useSkill(cs.game.controlled);
+    cs.advance(0.05);
+    return { kind: cs.game.controlled?.action?.kind ?? null, shots: cs.game.stats.shots - before };
+  });
+  assert.equal(stepback.kind, 'stepback');
+  assert.equal(stepback.shots, 1);
+  await step(2.2);
+
+  const replay = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    cs.setHomeBall(7.0, 0);
+    cs.advance(0.5);
+    const clip = g.replay.capture({ label: '测试回放', highlight: false, sign: 1, speed: 1 });
+    const ok = g.startReplay(clip);
+    cs.app.ui.updateHUD(g);
+    cs.app.render();
+    return {
+      ok,
+      state: g.state,
+      overlay: !document.getElementById('replay-overlay').classList.contains('hidden'),
+      camera: cs.app.cameraRig.mode,
+    };
+  });
+  assert.ok(replay.ok);
+  assert.equal(replay.state, 'replay');
+  assert.ok(replay.overlay);
+  assert.equal(replay.camera, 'replay');
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(OUT, 'e2e-replay.png') });
+  await page.click('#btn-skip-replay');
+  const replayDone = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.advance(0.2);
+    return {
+      state: cs.game.state,
+      hidden: document.getElementById('replay-overlay').classList.contains('hidden'),
+    };
+  });
+  assert.ok(replayDone.hidden);
+  assert.ok(['inbound', 'live', 'scored'].includes(replayDone.state));
+  await step(2.0);
+
   // ---- pass ----------------------------------------------------------------
   const pass = await page.evaluate(() => {
     const cs = window.__CS__;
-    cs.setHomeBall(6.5, 1.0);
     const g = cs.game;
-    g.teams.away.players.forEach((p) => (p.ai.stealCd = 999));
-    g.requestPass(g.controlled, g.teams.home.players[1]);
+    const oldAI = g.ai.update;
+    g.ai.update = () => {};
+    g.teams.away.players.forEach((p, i) => {
+      p.setPosition(-12 + (i % 3) * 1.3, -6.5 + (i % 4) * 2.4);
+      p.ai.stealCd = 999;
+    });
+    cs.setHomeBall(6.5, 1.0);
+    const receiver = g.teams.home.players[1];
+    g.allPlayers.forEach((p, i) => {
+      if (p === g.controlled || p === receiver) return;
+      p.setPosition(-12 + (i % 3) * 1.5, -6.5 + (i % 4) * 3);
+      p.vel.set(0, 0, 0);
+    });
+    receiver.setPosition(8.0, 4.0);
+    receiver.vel.set(0, 0, 0);
+    receiver.action = null;
+    g.requestPass(g.controlled, receiver);
     cs.advance(1.8);
+    g.ai.update = oldAI;
     cs.app.ui.updateHUD(g);
     cs.app.render();
     const events = cs.getEvents().slice(-14).map((e) => e.type);
@@ -339,6 +423,7 @@ async function main() {
     g.teams.away.score = 81;
     g.teams.home.players[0].stats.points = 31;
     g.teams.home.players[1].stats.points = 22;
+    g.replay.capture({ label: '本场最佳镜头', highlight: true, sign: 1, speed: 1 });
     cs.advance(0.3);
     cs.app.ui.updateHUD(g);
     return {
@@ -346,12 +431,34 @@ async function main() {
       endVisible: !document.getElementById('screen-end').classList.contains('hidden'),
       title: document.getElementById('end-title').textContent,
       rows: document.querySelectorAll('#boxscore tbody tr').length,
+      highlightVisible: !document.getElementById('btn-highlight').classList.contains('hidden'),
     };
   });
   assert.equal(end.state, 'gameover');
   assert.ok(end.endVisible && end.rows === 12);
   assert.ok(end.title.includes('获胜'));
+  assert.ok(end.highlightVisible, 'highlight button should appear when replay clips exist');
   await page.screenshot({ path: path.join(OUT, 'e2e-end.png') });
+  await page.click('#btn-highlight');
+  const highlightPlayback = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.advance(0.4);
+    return {
+      state: cs.game.state,
+      overlay: !document.getElementById('replay-overlay').classList.contains('hidden'),
+    };
+  });
+  assert.equal(highlightPlayback.state, 'replay');
+  assert.ok(highlightPlayback.overlay);
+  await page.evaluate(() => {
+    window.__CS__.game.skipReplay();
+  });
+  const endAgain = await page.evaluate(() => ({
+    state: window.__CS__.game.state,
+    endVisible: !document.getElementById('screen-end').classList.contains('hidden'),
+  }));
+  assert.equal(endAgain.state, 'gameover');
+  assert.ok(endAgain.endVisible);
 
   // ---- rematch -------------------------------------------------------------
   await page.click('#btn-rematch');
@@ -412,7 +519,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, tip-off, movement, charge meter, shot, pass, free throws, quarter break, box score, mobile touch.');
+  console.log('E2E PASS — menu, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, free throws, quarter break, AI shots, box score, mobile touch.');
 }
 
 try {

@@ -25,6 +25,7 @@ import {
 import { Ball } from '../world/Ball.js';
 import { Player } from '../world/Player.js';
 import { AI } from '../ai/AI.js';
+import { ReplaySystem } from './Replay.js';
 
 const BEST_FT = ['PG', 'SG', 'SF'];
 
@@ -73,6 +74,8 @@ export class Game {
 
     this.ai = new AI(this);
     this.ai.init();
+    this.replay = new ReplaySystem(this);
+    this.pendingReplay = null;
 
     this.charge = { active: false, value: 0, player: null };
     this.paintTimers = new Map();
@@ -87,6 +90,8 @@ export class Game {
     this.lastShotTeam = null;
     this.lastPass = null;
     this.screenCooldown = 0;
+    this.passAlleyOop = false;
+    this.fastBreak = null;
     this.deadTimer = 0;
     this.inboundTimer = 0;
     this.scoredTimer = 0;
@@ -95,6 +100,8 @@ export class Game {
     this.pendingQuarterEnd = false;
     this.tipTimer = 0;
     this.tipDone = false;
+    this.pendingReplay = null;
+    this.replay.reset();
     this.ft = null;
     this.lastScoredSign = 1;
     this.lastScoringTeam = null;
@@ -249,6 +256,8 @@ export class Game {
     this.possessArrow = 'away';
     this.tipTimer = 0;
     this.tipDone = false;
+    this.pendingReplay = null;
+    this.replay.reset();
     this.tipWinner = null;
     this.pendingQuarterEnd = false;
     this.pendingInbound = null;
@@ -257,6 +266,7 @@ export class Game {
     this.lastShot = null;
     this.lastShotTeam = null;
     this.assistInfo = null;
+    this.fastBreak = null;
     this.backcourtTimer = 8;
     this.frontcourtEstablished = false;
     this.uiWarning = '';
@@ -270,6 +280,7 @@ export class Game {
     this.logEvent('start', { quarter: this.quarter });
     this.audio?.whistle();
     this.ui?.toast('跳球！', 'info', `${this.teams.home.name} vs ${this.teams.away.name}`);
+    this.announce('比赛开始，双方跳球！');
     this.cameraRig?.setMode(this.settings.camera === 'high' ? 'high' : 'third');
   }
 
@@ -358,6 +369,15 @@ export class Game {
     dt = clamp(dt * this.timeScale, 0, 0.05);
     this.gameTime += dt;
 
+    if (this.state === 'replay') {
+      if (this.app.input.consume('shoot') || this.app.input.consume('pass')) {
+        this.skipReplay();
+        return;
+      }
+      this.replay.update(dt);
+      return;
+    }
+
     switch (this.state) {
       case 'tipoff':
         this.tipoffUpdate(dt);
@@ -388,14 +408,29 @@ export class Game {
   }
 
   liveUpdate(dt) {
+    // Buzzer-beater drama: if the horn has sounded while a shot is still in
+    // the air, play the flight out in slow motion before the replay.
+    if (this.clock <= 0 && this.ball.state === 'shot' && this.settings.slowMo) {
+      dt *= 0.42;
+      if (!this.buzzerSlowAnnounced) {
+        this.buzzerSlowAnnounced = true;
+        this.ui?.toast('压哨出手！', 'three', '慢动作回放即将开始');
+        this.announce('压哨出手！全场屏住呼吸。');
+      }
+    }
     this.updateUserInput(dt);
     this.ai.update(dt);
     this.updatePlayerStates();
     for (const p of this.allPlayers) p.update(dt, this);
+    if (this.fastBreak) {
+      this.fastBreak.timer -= dt;
+      if (this.fastBreak.timer <= 0) this.fastBreak = null;
+    }
     this.resolveCollisions();
     this.keepAIPlayersInBounds();
     this.keepAIBallHandlerInBounds();
     this.updatePendingActions(dt);
+    this.syncHeldBallState();
     this.ball.update(dt, this);
     this.updatePaintTimers(dt);
     this.updateBackcourt(dt);
@@ -403,6 +438,7 @@ export class Game {
     this.updateClocks(dt);
     this.updateControlFlags();
     this.updateUIExtras();
+    this.replay.record(dt);
     this.maybeEndPeriod();
   }
 
@@ -620,6 +656,7 @@ export class Game {
     const switchPressed = this.app.input.consume('switch');
     const screenPressed = this.app.input.consume('screen');
     const blockPressed = this.app.input.consume('block');
+    const skillPressed = this.app.input.consume('skill');
 
     if (this.charge.active) {
       this.charge.value += dt / 1.05;
@@ -653,8 +690,12 @@ export class Game {
       else if (this.state === 'live') this.switchDefender();
     }
     if (stealPressed) {
-      if (hasBall) this.callScreen('home', c);
+      if (hasBall) this.useSkill(c);
       else this.requestSteal(c);
+    }
+    if (skillPressed) {
+      if (hasBall) this.useSkill(c);
+      else this.requestJump(c);
     }
     if (screenPressed) {
       this.callScreen('home', c);
@@ -701,6 +742,17 @@ export class Game {
     if (auto) quality = 0.1;
     this.charge.value = 0;
     this.ui?.setCharge(false, 0);
+    // A quick tap is a pump fake, not a horrible shot.
+    if (!auto && value < 0.16) {
+      if (c.beginPumpFake()) {
+        this.ball.state = 'held';
+        this.ball.owner = c;
+        this.audio?.squeak?.(0.6);
+        this.ui?.toast('假投', 'info', '点飞防守者后再出手');
+        this.logEvent('pumpFake', { player: c.name });
+      }
+      return;
+    }
     const ok = this.requestShot(c, { releaseQuality: quality });
     if (ok) {
       this.ui?.showShotFeedback(quality);
@@ -710,6 +762,26 @@ export class Game {
       }
       this.logEvent('release', { player: c.name, quality: +quality.toFixed(2) });
     }
+  }
+
+  useSkill(player) {
+    if (this.state !== 'live' || !player || this.ball.owner !== player || player.action) return false;
+    const attack = player.team.attack;
+    const hoopX = attack * COURT.rimX;
+    const dist = Math.hypot(player.pos.x - hoopX, player.pos.z);
+    if (dist < 4.6 && (player.speed > 1.6 || player.sprint)) {
+      const side = this.rng() < 0.5 ? 1 : -1;
+      const ok = this.requestShot(player, {
+        kind: 'eurostep',
+        releaseQuality: 0.88,
+        euroSide: side,
+      });
+      if (ok) this.logEvent('eurostep', { player: player.name });
+      return ok;
+    }
+    const ok = this.requestShot(player, { kind: 'stepback', releaseQuality: 0.86 });
+    if (ok) this.logEvent('stepback', { player: player.name });
+    return ok;
   }
 
   userPass() {
@@ -804,8 +876,8 @@ export class Game {
       }
     }
     let base;
-    if (kind === 'layup' || kind === 'dunk') {
-      base = 0.55 + player.attrs.layup * 0.0038 + (kind === 'dunk' ? 0.035 : 0);
+    if (kind === 'layup' || kind === 'dunk' || kind === 'eurostep') {
+      base = 0.55 + player.attrs.layup * 0.0038 + (kind === 'dunk' ? 0.035 : kind === 'eurostep' ? 0.02 : 0);
     } else if (three) {
       base = 0.1 + player.attrs.three * 0.0041;
       base -= Math.max(0, dist - 7.24) * 0.022;
@@ -844,11 +916,15 @@ export class Game {
       else if (dist < 2.75) kind = 'layup';
       else kind = 'jumper';
     }
-    const three = kind === 'jumper' && isThreePointer(player.pos.x, player.pos.z, attack);
+    const three =
+      (kind === 'jumper' || kind === 'stepback') &&
+      isThreePointer(player.pos.x, player.pos.z, attack);
     const points = three ? 3 : 2;
     const evalResult = this.evaluateShot(player, { releaseQuality, kind });
     let makeChance = evalResult.quality;
     if (kind === 'dunk') makeChance = Math.min(0.96, makeChance + 0.1);
+    else if (kind === 'eurostep') makeChance = Math.min(0.94, makeChance + 0.055);
+    else if (kind === 'stepback') makeChance = Math.max(0.03, makeChance - 0.02);
     if (player.team.id === 'away' && !player.controlled) makeChance *= this.difficulty.aiShot;
     const willMake = this.rng() < makeChance;
 
@@ -862,7 +938,8 @@ export class Game {
         break;
       }
     }
-    const blockBase = kind === 'dunk' ? 0.05 : kind === 'layup' ? 0.15 : 0.11;
+    const blockBase =
+      kind === 'dunk' ? 0.05 : kind === 'layup' ? 0.15 : kind === 'eurostep' ? 0.12 : kind === 'stepback' ? 0.1 : 0.11;
     const blockChance = blockBase;
 
     // Shooting fouls. On a make this is an and-one; on a miss it is two/three
@@ -891,10 +968,17 @@ export class Game {
       );
     }
     const flightTime =
-      kind === 'dunk' ? 0.2 : kind === 'layup' ? 0.46 : 0.58 + Math.min(0.55, dist * 0.045);
+      kind === 'dunk'
+        ? 0.2
+        : kind === 'layup'
+          ? 0.46
+          : kind === 'eurostep'
+            ? 0.48
+            : 0.58 + Math.min(0.55, dist * 0.045);
 
     player.beginShot(kind);
     player.action.faceAngle = Math.atan2(hoopX - player.pos.x, -player.pos.z);
+    if (kind === 'eurostep') player.action.euroSide = opts.euroSide ?? (this.rng() < 0.5 ? 1 : -1);
     this.ball.state = 'held';
     this.ball.owner = player;
     player.pendingShot = {
@@ -920,6 +1004,7 @@ export class Game {
     this.stats.shots++;
     this.lastShotTeam = player.team.id;
     this.paintTimers.clear();
+    this.fastBreak = null;
     this.logEvent('shotAttempt', {
       player: player.name,
       kind,
@@ -976,6 +1061,7 @@ export class Game {
       this.audio?.cheer(0.45);
       this.cameraRig?.kick(0.35);
       this.ui?.toast('盖帽！', 'steal', `${blocker.name} 送出大帽`);
+      this.announce(`${blocker.name} 送出精彩盖帽！`);
       this.logEvent('block', { player: blocker.name, shooter: player.name });
       this.lastShot = { shooter: player, missed: true, team: player.team.id, points: data.points, blocked: true };
       this.lastShotTeam = player.team.id;
@@ -998,6 +1084,8 @@ export class Game {
     this.ball.shot.foul = data.foulDefender ? true : false;
     this.ball.shot.foulDefender = data.foulDefender;
     this.ball.shot.andOne = !!data.andOne;
+    this.ball.shot.clockAtRelease = this.clock;
+    this.ball.shot.buzzer = this.clock <= 1.6;
     this.ball.shot.assistCandidate = this.assistInfo;
     this.ball.lastTouch = player;
     this.ball.lastTouchTeam = player.team.id;
@@ -1085,12 +1173,18 @@ export class Game {
     if (!target) return false;
     this.cancelCharge();
     const angle = Math.atan2(target.pos.x - player.pos.x, target.pos.z - player.pos.z);
+    const hoopX = target.team.attack * COURT.rimX;
+    const towardRim =
+      (hoopX - target.pos.x) * target.vel.x + -target.pos.z * target.vel.z > 0.4;
+    const nearRim = dist2D(target.pos.x, target.pos.z, hoopX, 0) < 4.2;
+    const alleyOop = !target.action && nearRim && (towardRim || target.speed > 4.4) && this.rng() < 0.65;
     player.beginPass(angle);
-    player.pendingPass = { receiver: target };
+    player.pendingPass = { receiver: target, alleyOop };
+    this.passAlleyOop = alleyOop;
     this.ball.state = 'held';
     this.ball.owner = player;
     this.lastPass = { passer: player, receiver: target, time: this.gameTime };
-    this.logEvent('passAttempt', { from: player.name, to: target.name });
+    this.logEvent('passAttempt', { from: player.name, to: target.name, alleyOop });
     return true;
   }
 
@@ -1115,6 +1209,7 @@ export class Game {
       flightTime: clamp(dist / 14 + 0.16, 0.24, 0.8),
       lead: 0.12,
     });
+    this.ball.pass.alleyOop = !!data.alleyOop;
     this.ball.lastTouch = player;
     this.ball.lastTouchTeam = player.team.id;
     this.ball.pass.passer = player;
@@ -1192,6 +1287,8 @@ export class Game {
       this.audio?.cheer(0.35);
       this.cameraRig?.kick(0.22);
       this.ui?.toast('抢断！', 'steal', `${player.name} 拍掉了球`);
+      this.announce(`${player.name} 完成抢断，快攻机会！`);
+      this.app.arena?.setExcitement(0.7);
       this.logEvent('steal', { player: player.name, victim: handler.name });
       this.updateControlFlags();
     } else if (this.rng() < 0.12) {
@@ -1207,12 +1304,12 @@ export class Game {
   }
 
   callScreen(teamId, handler) {
-    if (this.state !== 'live') return;
-    if (!handler || this.ball.owner !== handler) return;
-    if (this.screenCooldown > this.gameTime) return;
+    if (this.state !== 'live') return false;
+    if (!handler || this.ball.owner !== handler) return false;
+    if (this.screenCooldown > this.gameTime) return false;
     const id = typeof teamId === 'string' ? teamId : teamId?.id;
     const team = this.teams[id];
-    if (!team) return;
+    if (!team) return false;
     let screener = null;
     for (const p of team.players) {
       if (p === handler) continue;
@@ -1222,17 +1319,28 @@ export class Game {
       }
     }
     if (!screener) screener = team.players.find((p) => p !== handler);
-    if (!screener) return;
+    if (!screener) return false;
     screener.ai.screen = 1.8;
     screener.ai.screenFor = handler;
     this.screenCooldown = this.gameTime + 2.5;
     this.ui?.toast('挡拆！', 'info', `${screener.name} 上前掩护`);
-    this.logEvent('screen', { screener: screener.name });
+    this.logEvent('screen', { screener: screener.name, handler: handler.name });
+    return true;
   }
 
   // -------------------------------------------------------------------------
   // Pending action releases
   // -------------------------------------------------------------------------
+  syncHeldBallState() {
+    const owner = this.ball.owner;
+    if (!owner) return;
+    if (owner.action?.type === 'pumpfake') {
+      this.ball.state = 'held';
+    } else if (!owner.action && this.ball.state === 'held') {
+      this.ball.state = 'dribble';
+    }
+  }
+
   updatePendingActions(dt) {
     for (const p of this.allPlayers) {
       const a = p.action;
@@ -1288,6 +1396,7 @@ export class Game {
     this.paintTimers.clear();
     this.assistInfo = null;
     this.lastPass = null;
+    this.passAlleyOop = false;
 
     let newShotClock = 24;
     if (wasShot) {
@@ -1310,6 +1419,13 @@ export class Game {
     this.lastShot = null;
     this.lastShotTeam = null;
     this.setPossession(best.team.id, { shotClock: newShotClock });
+    if (wasShot && best.team.id !== wasShot.team) {
+      this.fastBreak = { teamId: best.team.id, timer: 3.8 };
+      this.ui?.toast('快攻！', 'info', `${best.name} 发动转换`);
+      this.logEvent('fastBreak', { team: best.team.id, player: best.name });
+    } else if (wasShot) {
+      this.fastBreak = null;
+    }
     if (best.team.id === 'home') this.setControlled(best);
     else this.setControlled(this.nearestHomeDefender(best));
     this.audio?.catchBall();
@@ -1362,6 +1478,12 @@ export class Game {
     this.cameraRig?.kick(points === 3 ? 0.55 : 0.35);
     this.app.court?.net(shot.hoopSign);
     this.app.arena?.setExcitement(1.0);
+    this.app.arena?.triggerLightShow?.();
+    this.announce(
+      `${shooter.name} ${shot.shotType === 'dunk' ? '暴扣得分' : points === 3 ? '三分命中' : '投篮命中'}！${
+        assistedBy ? `助攻来自 ${assistedBy.name}。` : ''
+      }`
+    );
     const sub = assistedBy ? `${shooter.name} · 助攻 ${assistedBy.name}` : shooter.name;
     if (shot.shotType === 'dunk') {
       this.ui?.toast('暴扣！+2', 'dunk', sub);
@@ -1372,6 +1494,7 @@ export class Game {
     }
     shooter.celebrate();
     this.possession = team.id;
+    this.fastBreak = null;
     this.state = 'scored';
     this.deadTimer = 1.9;
     this.pendingQuarterEnd = this.clock <= 0;
@@ -1386,6 +1509,22 @@ export class Game {
       shooter: shooter.name,
       assist: assistedBy?.name ?? null,
     });
+    // High-light replay: dunks, threes, and buzzer beaters.
+    const buzzer = !!(shot.buzzer || this.clock <= 1.2 || shot.clockAtRelease <= 0.2);
+    const wantsReplay =
+      this.settings.replays !== false &&
+      (buzzer || points === 3 || shot.shotType === 'dunk' || shot.andOne || (this.quarter >= 4 && this.clock < 120));
+    if (wantsReplay) {
+      const clip = this.replay.capture({
+        label: buzzer ? '压哨镜头' : shot.shotType === 'dunk' ? '暴扣回放' : points === 3 ? '三分回放' : '精彩回放',
+        buzzer,
+        highlight: true,
+        sign: shot.hoopSign,
+        speed: buzzer ? 0.55 : 0.9,
+      });
+      this.pendingReplay = { clip, delay: 0.75, buzzer };
+      this.logEvent('replayQueued', { label: clip.label, buzzer });
+    }
     this.uiWarning = '';
   }
 
@@ -1415,6 +1554,7 @@ export class Game {
       this.cancelCharge();
       this.audio?.whistle();
       this.ui?.toast('投篮犯规！', 'foul', `${shot.foulDefender.name} 犯规 · ${shot.points === 3 ? '三' : '两'}罚`);
+      this.announce(`${shot.foulDefender.name} 投篮犯规，${shot.shooter.name} 获得罚球。`);
       this.logEvent('shootingFoul', {
         player: shot.foulDefender.name,
         shooter: shot.shooter.name,
@@ -1492,8 +1632,21 @@ export class Game {
     } else {
       this.setControlled(this.nearestHomeDefender(receiver));
     }
+    const alleyOop = !!this.passAlleyOop;
+    this.passAlleyOop = false;
     this.audio?.catchBall();
-    this.logEvent('catch', { player: receiver.name });
+    this.logEvent('catch', { player: receiver.name, alleyOop });
+    if (alleyOop && !receiver.action) {
+      this.ui?.toast('空中接力！', 'dunk', `${passer?.name ?? ''} → ${receiver.name}`);
+      this.audio?.cheer(0.65);
+      this.cameraRig?.kick(0.22);
+      this.logEvent('alleyOop', { player: receiver.name, passer: passer?.name });
+      this.requestShot(receiver, {
+        kind: 'dunk',
+        releaseQuality: 0.95,
+        alleyOop: true,
+      });
+    }
     this.updatePlayerFlags();
   }
 
@@ -1513,6 +1666,7 @@ export class Game {
     this.assistInfo = null;
     this.lastPass = null;
     this.lastShot = null;
+    this.passAlleyOop = false;
     interceptor.stats.steals++;
     interceptor.team.steals++;
     this.stats.steals++;
@@ -1529,6 +1683,7 @@ export class Game {
   onPassLoose(ball) {
     if (this.state !== 'live') return;
     this.possession = null;
+    this.passAlleyOop = false;
     this.lastPass = null;
     this.lastLooseAt = this.gameTime;
     this.pickupBlockUntil = this.gameTime + 0.15;
@@ -1540,7 +1695,10 @@ export class Game {
   // -------------------------------------------------------------------------
   setPossession(teamId, { shotClock = 24 } = {}) {
     const prev = this.possession;
-    if (prev !== teamId) this.ai?.resetAll?.();
+    if (prev !== teamId) {
+      this.ai?.resetAll?.();
+      this.passAlleyOop = false;
+    }
     this.possession = teamId;
     this.shotClock = shotClock;
     this.shotClockExpired = false;
@@ -1579,6 +1737,9 @@ export class Game {
     this.pendingFreeThrows = null;
     this.lastShot = null;
     this.lastShotTeam = null;
+    this.passAlleyOop = false;
+    this.fastBreak = null;
+    this.buzzerSlowAnnounced = false;
     this.cancelCharge();
     this.ball.reset(new THREE.Vector3(spot.x, 1.2, spot.z));
     this.layoutInbound(team, spot);
@@ -1673,6 +1834,7 @@ export class Game {
     if (this.state === 'freeThrow') return;
     this.state = 'dead';
     this.deadTimer = 1.1;
+    this.fastBreak = null;
     this.cancelCharge();
     const other = teamId === 'home' ? 'away' : 'home';
     const s = spot || this.ball.pos;
@@ -1739,6 +1901,20 @@ export class Game {
   }
 
   scoredUpdate(dt) {
+    if (this.pendingReplay) {
+      for (const p of this.allPlayers) {
+        p.input.set(0, 0);
+        p.update(dt, this);
+      }
+      this.ball.update(dt, this);
+      this.pendingReplay.delay -= dt;
+      if (this.pendingReplay.delay <= 0) {
+        const clip = this.pendingReplay.clip;
+        this.pendingReplay = null;
+        this.startReplay(clip);
+      }
+      return;
+    }
     this.deadTimer -= dt;
     for (const p of this.allPlayers) {
       p.input.set(0, 0);
@@ -1746,6 +1922,42 @@ export class Game {
     }
     this.ball.update(dt, this);
     if (this.deadTimer > 0) return;
+    this.finishScoredPlay();
+  }
+
+  startReplay(clip) {
+    if (!clip) {
+      this.finishScoredPlay();
+      return false;
+    }
+    this.arenaMessage = 'REPLAY';
+    const ok = this.replay.start(clip, () => {
+      this.state = 'scored';
+      this.finishScoredPlay();
+    });
+    if (!ok) this.finishScoredPlay();
+    return ok;
+  }
+
+  skipReplay() {
+    if (this.state !== 'replay') return;
+    this.replay.skip();
+  }
+
+  playHighlight(index = 0) {
+    if (this.state !== 'gameover') return false;
+    const clip = this.replay.highlights[index] || this.replay.highlights[0];
+    if (!clip) return false;
+    this.app.ui?.hideEnd();
+    this.replay.start(clip, () => {
+      this.state = 'gameover';
+      this.app.ui?.showEnd(this.getSummary());
+      this.app.ui?.setTouchVisible(false);
+    });
+    return true;
+  }
+
+  finishScoredPlay() {
     if (this.pendingQuarterEnd || this.clock <= 0) {
       this.endQuarter();
       return;
@@ -2106,6 +2318,9 @@ export class Game {
     this.uiWarning = '';
     this.audio?.buzzer();
     this.audio?.cheer(0.5);
+    this.announce(
+      this.quarter === 2 ? '上半场结束，进入中场休息。' : `第 ${this.quarter} 节结束。`
+    );
     this.logEvent('quarterEnd', { quarter: this.quarter, home: this.teams.home.score, away: this.teams.away.score });
     const home = this.teams.home;
     const away = this.teams.away;
@@ -2179,6 +2394,7 @@ export class Game {
     this.audio?.buzzer();
     this.audio?.cheer(1);
     this.app.arena?.setExcitement(1.2);
+    this.app.arena?.triggerLightShow?.();
     this.arenaMessage = 'FINAL';
     this.logEvent('gameOver', {
       home: this.teams.home.score,
@@ -2296,6 +2512,11 @@ export class Game {
   // -------------------------------------------------------------------------
   // Misc
   // -------------------------------------------------------------------------
+  announce(text) {
+    this.ui?.commentary(text);
+    this.audio?.paChime();
+  }
+
   logEvent(type, data) {
     this.eventLog.push({ type, ...data, t: +this.gameTime.toFixed(2), quarter: this.quarter });
     if (this.eventLog.length > 300) this.eventLog.shift();
@@ -2343,5 +2564,6 @@ export class Game {
     this.ball.trailLine.material?.dispose?.();
     this.allPlayers.length = 0;
     this.ai = null;
+    this.replay?.dispose?.();
   }
 }

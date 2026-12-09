@@ -774,7 +774,8 @@ button {
 
 /* ---------- menu ---------- */
 .menu-screen {
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   background:
     linear-gradient(90deg, rgba(3, 6, 11, 0.92) 0%, rgba(3, 6, 11, 0.55) 45%, rgba(3, 6, 11, 0.2) 100%),
     radial-gradient(ellipse at 75% 30%, rgba(229, 36, 59, 0.18), transparent 55%),
@@ -1404,6 +1405,188 @@ button {
   color: var(--muted);
   font-size: 9px;
   letter-spacing: 0.08em;
+}
+
+/* =========================================================================
+   PA commentary
+   ========================================================================= */
+.commentary {
+  position: absolute;
+  left: 50%;
+  bottom: 74px;
+  transform: translate(-50%, 8px);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: min(760px, 70vw);
+  padding: 8px 16px 8px 10px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(6, 11, 20, 0.82), rgba(12, 22, 38, 0.62));
+  border: 1px solid rgba(246, 196, 83, 0.18);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.commentary.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.pa-badge {
+  flex: none;
+  font-family: var(--display);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: #0b0f16;
+  background: var(--gold);
+  padding: 2px 7px;
+  border-radius: 2px;
+}
+
+.commentary-text {
+  font-size: 12px;
+  color: #e6eefb;
+  line-height: 1.55;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 900px), (max-height: 540px) {
+  .commentary {
+    bottom: 76px;
+    max-width: 62vw;
+    padding: 6px 10px;
+  }
+  .commentary-text {
+    font-size: 10px;
+  }
+}
+
+body.replay-active .commentary {
+  opacity: 0;
+}
+
+/* =========================================================================
+   Replay overlay
+   ========================================================================= */
+.replay-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, transparent 18%, transparent 82%, rgba(0, 0, 0, 0.82) 100%);
+  transition: opacity 0.2s ease;
+}
+
+.replay-overlay.buzzer {
+  background:
+    radial-gradient(ellipse at 50% 55%, rgba(246, 196, 83, 0.12), transparent 55%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.8) 0%, transparent 18%, transparent 82%, rgba(0, 0, 0, 0.86) 100%);
+}
+
+.replay-scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.028) 0px,
+    rgba(255, 255, 255, 0.028) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  mix-blend-mode: screen;
+  opacity: 0.5;
+}
+
+.replay-top {
+  position: absolute;
+  top: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.replay-tag {
+  font-family: var(--display);
+  font-size: 22px;
+  letter-spacing: 0.32em;
+  color: #ff3b4e;
+  text-shadow: 0 0 24px rgba(229, 36, 59, 0.55);
+}
+
+.replay-label {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #f4f7ff;
+}
+
+.replay-mode {
+  font-size: 9px;
+  letter-spacing: 0.28em;
+  color: var(--gold);
+  padding: 3px 8px;
+  border: 1px solid rgba(246, 196, 83, 0.4);
+  border-radius: 3px;
+}
+
+.replay-bottom {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 42px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  pointer-events: auto;
+}
+
+.replay-progress {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+#replay-progress {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold), #ff4d5e);
+  transition: width 0.06s linear;
+}
+
+.replay-skip {
+  flex: none;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #cfdcf0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(8, 14, 24, 0.7);
+  border-radius: 4px;
+  padding: 7px 12px;
+  pointer-events: auto;
+}
+
+.replay-skip:hover {
+  color: var(--gold);
+  border-color: rgba(246, 196, 83, 0.5);
+}
+
+body.replay-active #hud {
+  opacity: 0.42;
+}
+
+body.replay-active .action-hints,
+body.replay-active .minimap-wrap,
+body.replay-active #touch-controls {
+  display: none !important;
 }
 
 /* =========================================================================

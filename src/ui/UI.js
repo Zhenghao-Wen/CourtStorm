@@ -3,6 +3,7 @@
 import { formatClock, formatClockTenths } from '../utils/math.js';
 
 const $ = (id) => document.getElementById(id);
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export class UI {
   constructor(app) {
@@ -45,6 +46,8 @@ export class UI {
       meterFill: $('meter-fill'),
       meterTip: $('meter-tip'),
       toast: $('toast'),
+      commentary: $('commentary'),
+      commentaryText: $('commentary-text'),
       warning: $('warning'),
       actionHints: $('action-hints'),
       touch: $('touch-controls'),
@@ -58,6 +61,11 @@ export class UI {
       fatal: $('fatal'),
       fatalMessage: $('fatal-message'),
       btnSound: $('btn-sound'),
+      btnHighlight: $('btn-highlight'),
+      replayOverlay: $('replay-overlay'),
+      replayLabel: $('replay-label'),
+      replayMode: $('replay-mode'),
+      replayProgress: $('replay-progress'),
       minimap: $('minimap'),
       minimapPos: $('minimap-pos'),
       touchShoot: document.querySelector('.touch-btn.shoot'),
@@ -95,7 +103,7 @@ export class UI {
         chip.addEventListener('click', () => {
           this.app.audio.init();
           this.app.audio.uiClick();
-          if (key === 'sound' || key === 'music') {
+          if (key === 'sound' || key === 'music' || key === 'replays') {
             this.app.setSetting(key, chip.dataset.value === 'on');
           } else if (key === 'quarterMinutes') {
             this.app.setSetting(key, Number(chip.dataset.value));
@@ -111,6 +119,7 @@ export class UI {
       this.hideBreak();
       this.app.audio.uiClick();
     });
+    $('btn-skip-replay').addEventListener('click', () => this.app.game?.skipReplay?.());
     $('btn-pause').addEventListener('click', () => this.app.togglePause());
     $('btn-sound').addEventListener('click', () => {
       this.app.setSetting('sound', !this.app.settings.sound);
@@ -139,6 +148,7 @@ export class UI {
   }
 
   bindEnd() {
+    $('btn-highlight').addEventListener('click', () => this.app.game?.playHighlight?.());
     $('btn-rematch').addEventListener('click', () => this.app.startGame());
     $('btn-menu').addEventListener('click', () => this.app.quitToMenu());
   }
@@ -150,6 +160,7 @@ export class UI {
       let value = s[key];
       if (key === 'sound') value = s.sound ? 'on' : 'off';
       if (key === 'music') value = s.music ? 'on' : 'off';
+      if (key === 'replays') value = s.replays !== false ? 'on' : 'off';
       for (const chip of group.querySelectorAll('.chip')) {
         chip.classList.toggle('active', String(chip.dataset.value) === String(value));
       }
@@ -169,6 +180,8 @@ export class UI {
   }
 
   showMenu() {
+    this.hideReplay();
+    this.el.commentary?.classList.remove('show');
     this.el.menu.classList.remove('hidden');
     this.el.hud.classList.add('hidden');
     this.hidePause();
@@ -233,6 +246,9 @@ export class UI {
     this.el.endMvp.innerHTML = summary.mvp
       ? `全场最佳：<b>${summary.mvp.name}</b> · ${summary.mvp.teamName} · ${summary.mvp.points} 分 ${summary.mvp.rebounds} 篮板 ${summary.mvp.assists} 助攻`
       : '';
+    const highlights = this.app.game?.replay?.highlights?.length || 0;
+    this.el.btnHighlight.classList.toggle('hidden', highlights === 0);
+    this.el.btnHighlight.textContent = highlights > 1 ? `观看本场最佳镜头（${highlights}）` : '观看本场最佳镜头';
     this.renderBoxScore(summary);
   }
 
@@ -284,6 +300,25 @@ export class UI {
     this.el.boxscore.parentElement.scrollTop = 0;
   }
 
+  showReplay(label = '高光回放', buzzer = false) {
+    this.el.replayOverlay.classList.remove('hidden');
+    this.el.replayOverlay.classList.toggle('buzzer', !!buzzer);
+    this.el.replayLabel.textContent = label;
+    this.el.replayMode.textContent = buzzer ? 'BUZZER BEATER · SLOW MOTION' : 'SLOW MOTION';
+    this.el.replayMode.style.color = buzzer ? '#ffe08a' : '#f6c453';
+    this.el.replayProgress.style.width = '0%';
+    document.body.classList.add('replay-active');
+  }
+
+  updateReplayProgress(p) {
+    this.el.replayProgress.style.width = `${Math.round(clamp01(p) * 100)}%`;
+  }
+
+  hideReplay() {
+    this.el.replayOverlay.classList.add('hidden');
+    document.body.classList.remove('replay-active');
+  }
+
   setTouchVisible(visible) {
     this.el.touch.classList.toggle('hidden', !visible);
     if (visible) this.el.touch.classList.add('enabled');
@@ -291,6 +326,16 @@ export class UI {
   }
 
   // -------------------------------------------------------------------------
+  commentary(text, duration = 3.2) {
+    if (!this.el.commentary) return;
+    clearTimeout(this.commentaryTimer);
+    this.el.commentaryText.textContent = text;
+    this.el.commentary.classList.add('show');
+    this.commentaryTimer = setTimeout(() => {
+      this.el.commentary.classList.remove('show');
+    }, duration * 1000);
+  }
+
   toast(text, kind = 'info', sub = '') {
     const el = this.el.toast;
     el.className = `toast show ${kind}`;
@@ -474,7 +519,7 @@ export class UI {
       last.defending = defending;
       if (this.el.touchShoot) this.el.touchShoot.textContent = defending ? '盖帽' : '投篮';
       if (this.el.touchPass) this.el.touchPass.textContent = defending ? '换防' : '传球';
-      if (this.el.touchSteal) this.el.touchSteal.textContent = '抢断';
+      if (this.el.touchSteal) this.el.touchSteal.textContent = defending ? '抢断' : '技巧';
       if (this.el.minimapPos) this.el.minimapPos.textContent = defending ? 'DEFENSE' : 'OFFENSE';
     }
     this.drawMinimap(game);

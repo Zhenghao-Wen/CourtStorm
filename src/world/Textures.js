@@ -637,6 +637,20 @@ export class TextureFactory {
     return this.tex(c, { srgb: true });
   }
 
+  createFlashSprite() {
+    const S = 128;
+    const c = makeCanvas(S, S);
+    const ctx = ctx2d(c);
+    const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.18, 'rgba(255,248,210,0.95)');
+    g.addColorStop(0.45, 'rgba(255,220,140,0.35)');
+    g.addColorStop(1, 'rgba(255,200,80,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    return this.tex(c, { srgb: true });
+  }
+
   createPassMarker() {
     const S = 128;
     const c = makeCanvas(S, S);

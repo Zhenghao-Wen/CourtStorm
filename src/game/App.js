@@ -310,7 +310,9 @@ export class App {
       this.audio.setSoundEnabled(this.settings.sound);
       this.audio.setMusicEnabled(this.settings.music && this.settings.sound);
     }
-    if (this.cameraRig) this.cameraRig.setMode(this.settings.camera);
+    if (this.cameraRig) {
+      this.cameraRig.setMode(this.attract ? 'intro' : this.settings.camera === 'high' ? 'high' : 'third');
+    }
     if (this.ui) {
       this.ui.setTouchVisible(this.shouldShowTouch());
       this.ui.syncSettings();
@@ -343,6 +345,9 @@ export class App {
       if (value) this.audio.init();
       this.audio.setSoundEnabled(value);
       this.audio.setMusicEnabled(value && this.settings.music);
+    }
+    if (key === 'replays' && !value) {
+      this.game?.replay?.skip?.();
     }
     if (key === 'quality') this.applyWorldSettings();
     if (key === 'music') this.audio.setMusicEnabled(value && this.settings.sound);
@@ -398,6 +403,7 @@ export class App {
     this.ui.hidePause();
     this.ui.hideBreak();
     this.ui.hideEnd();
+    this.ui.hideReplay();
     this.ui.setTouchVisible(this.shouldShowTouch());
     this.cameraRig.setMode(this.settings.camera);
     this.cameraRig.focus.set(0, 0, 0);
@@ -411,7 +417,7 @@ export class App {
 
   togglePause(force) {
     if (this.attract || !this.game) return;
-    if (this.game.state === 'gameover' || this.game.state === 'quarterBreak') return;
+    if (['gameover', 'quarterBreak', 'replay'].includes(this.game.state)) return;
     const next = force === undefined ? !this.paused : force;
     if (next === this.paused) return;
     this.paused = next;

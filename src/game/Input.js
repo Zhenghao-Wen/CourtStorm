@@ -40,6 +40,7 @@ export class Input {
       KeyE: 'pass',
       KeyQ: 'steal',
       KeyF: 'block',
+      KeyV: 'skill',
       ShiftLeft: 'sprint',
       ShiftRight: 'sprint',
       Tab: 'switch',

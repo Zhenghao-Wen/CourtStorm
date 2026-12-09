@@ -436,6 +436,12 @@ export class AudioEngine {
     o.stop(now + 0.1);
   }
 
+  paChime() {
+    if (!this.ctx || !this.enabled || this.muted) return;
+    this.tone({ freq: 880, type: 'triangle', duration: 0.1, gain: 0.035 });
+    this.tone({ freq: 1320, type: 'triangle', duration: 0.18, gain: 0.03, when: 0.11 });
+  }
+
   uiClick() {
     this.tone({ freq: 620, type: 'triangle', duration: 0.07, gain: 0.03 });
   }

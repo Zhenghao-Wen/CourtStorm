@@ -39,6 +39,9 @@ export class AI {
         passCd: 0,
         screenCd: rand(this.game.rng, 2, 5),
         screen: 0,
+        roll: 0,
+        kickCd: 0,
+        offScreen: 0,
         target: { x: 0, z: 0 },
         mode: 'spot',
         rebounding: false,
@@ -57,6 +60,9 @@ export class AI {
       p.ai.spotTimer = 0;
       p.ai.cut = 0;
       p.ai.screen = 0;
+      p.ai.roll = 0;
+      p.ai.kickCd = 0;
+      p.ai.offScreen = 0;
       p.input.set(0, 0);
       p.sprint = false;
     }
@@ -191,6 +197,7 @@ export class AI {
     ai.passCd -= dt;
     ai.cutTimer -= dt;
     ai.screenCd -= dt;
+    ai.kickCd = Math.max(0, ai.kickCd - dt);
 
     if (!p.hasBall) {
       ai.holdTime = 0;
@@ -250,6 +257,20 @@ export class AI {
       handler.pos.x * attack > 1.5 &&
       handlerSpeed > 5.0;
 
+    // Fast-break lanes: rim runner, wings and trailers.
+    if (g.fastBreak?.teamId === team.id) {
+      const laneZ =
+        p.role === 'PG' ? -1.6 : p.role === 'SG' ? 5.6 : p.role === 'SF' ? -5.6 : p.role === 'PF' ? 2.6 : -2.6;
+      this.steer(
+        p,
+        hoop.x - attack * (p.role === 'PG' ? 2.4 : p.role === 'PF' || p.role === 'C' ? 1.1 : 2.0),
+        laneZ + (handler ? handler.pos.z * 0.15 : 0),
+        true,
+        1.05
+      );
+      return;
+    }
+
     // Rebounding after a shot
     if (g.ball.state === 'shot') {
       if (p.role === 'PF' || p.role === 'C') {
@@ -260,7 +281,7 @@ export class AI {
       return;
     }
 
-    // A called screen: walk into the on-ball defender and hold it.
+    // A called screen: hold the on-ball defender, then roll hard to the rim.
     if (ai.screen > 0) {
       ai.screen -= dt;
       const screener = g.ball.owner;
@@ -268,9 +289,18 @@ export class AI {
       if (defender) {
         const tx = (screener.pos.x + defender.pos.x) / 2;
         const tz = (screener.pos.z + defender.pos.z) / 2;
-        this.steer(p, tx, tz, false, 0.9);
+        this.steer(p, tx, tz, false, 0.95);
+        if (ai.screen <= 0) {
+          ai.roll = 1.5;
+          g.logEvent?.('screenRoll', { player: p.name });
+        }
         return;
       }
+    }
+    if (ai.roll > 0) {
+      ai.roll -= dt;
+      this.steer(p, hoop.x - attack * 1.0, clamp(p.pos.z * 0.35, -2.4, 2.4), true, 1.05);
+      return;
     }
 
     let target;
@@ -386,6 +416,49 @@ export class AI {
     }
     ai.think = (0.18 + rand(g.rng, 0, 0.12)) * diff.aiReact;
 
+    // Fast break: push hard, but reward an open lane runner with a pass.
+    if (g.fastBreak?.teamId === team.id) {
+      const runner = team.players.find((o) => o !== p && dist2D(o.pos.x, o.pos.z, hoop.x, 0) < 9);
+      if (runner && ai.passCd <= 0 && !p.action) {
+        const opp = this.openness(runner);
+        if (opp > 1.1) {
+          g.requestPass(p, runner);
+          ai.passCd = 1.2;
+          ai.think = 0.4;
+          return;
+        }
+      }
+      this.steer(p, hoop.x - attack * 1.2, clamp(p.pos.z * 0.5, -3.5, 3.5), true, 1.1);
+      if (dist < 2.8 && !p.action) {
+        g.requestShot(p, { ai: true, releaseQuality: rand(g.rng, 0.55, 0.95) });
+        ai.holdTime = 0;
+      }
+      return;
+    }
+
+    // Pick-and-roll: find a screener rolling to the rim.
+    if (ai.passCd <= 0 && !p.action) {
+      for (const mate of team.players) {
+        if (mate === p || mate.ai.roll <= 0) continue;
+        const openRoll = this.openness(mate) > 0.9;
+        if (openRoll && dist2D(mate.pos.x, mate.pos.z, hoop.x, 0) < 4.4) {
+          g.requestPass(p, mate);
+          ai.passCd = 1.3;
+          ai.think = 0.4;
+          g.logEvent?.('pickAndRollPass', { from: p.name, to: mate.name });
+          return;
+        }
+      }
+    }
+
+    // ----- call for a pick-and-roll when the defense is on top of us ----
+    if (!p.action && ai.screenCd <= 0 && (pressure || (clock < 14 && dist > 7.5))) {
+      if (g.callScreen(team.id, p)) {
+        ai.screenCd = 7.5;
+        ai.think = 0.35;
+      }
+    }
+
     // ----- must get a shot up -------------------------------------------
     const mustShoot =
       clock < 2.4 ||
@@ -437,6 +510,23 @@ export class AI {
       ai.holdTime = 0;
       ai.spot = null;
       return;
+    }
+
+    // ----- drive-and-kick out of the help defense -----------------------
+    if (pressure && ai.kickCd <= 0 && !p.action && dist < 7.5) {
+      const target = g.findBestPassTarget(p);
+      if (target && this.openness(target) > 1.25) {
+        const tp = target.pos;
+        const threeSpot = Math.abs(tp.z) > 4.4 || Math.hypot(tp.x - hoop.x, tp.z) > 7.6;
+        if (threeSpot) {
+          g.requestPass(p, target);
+          ai.kickCd = 2.2;
+          ai.passCd = 1.1;
+          ai.think = 0.45;
+          g.logEvent?.('driveKick', { from: p.name, to: target.name });
+          return;
+        }
+      }
     }
 
     // ----- attack the rim ------------------------------------------------
@@ -553,12 +643,17 @@ export class AI {
       const dist = dist2D(p.pos.x, p.pos.z, targetX, targetZ);
       this.steer(p, targetX, targetZ, dist > 1.8, 1.0);
 
-      // contest shots
+      // bite on a pump fake / contest a real shot
+      const dOnBall = dist2D(p.pos.x, p.pos.z, handler.pos.x, handler.pos.z);
+      if (handler.action?.type === 'pumpfake' && ai.jumpCd <= 0 && dOnBall < 2.1 && chance(g.rng, 0.55)) {
+        g.requestJump(p);
+        ai.jumpCd = 1.35;
+      }
       if (
         handler.action?.type === 'shoot' &&
         !handler.action.released &&
         ai.jumpCd <= 0 &&
-        dist2D(p.pos.x, p.pos.z, handler.pos.x, handler.pos.z) < 1.9 &&
+        dOnBall < 1.9 &&
         chance(g.rng, 0.6)
       ) {
         g.requestJump(p);
@@ -602,10 +697,12 @@ export class AI {
     tx += (bx / bl) * 0.45;
     tz += (bz / bl) * 0.45;
 
-    if (handlerInPaint && !manInPaint) {
-      // help wall at the rim
-      tx = rim.x + (man.pos.x > 0 ? -1.2 : 1.2);
-      tz = clamp(man.pos.z, -2.4, 2.4);
+    const rimDist = handler ? dist2D(handler.pos.x, handler.pos.z, rim.x, rim.z) : 99;
+    const helpNeeded = handlerInPaint || (handler && rimDist < 5.8 && handler.hasBall);
+    if (helpNeeded && !manInPaint) {
+      // help wall between the rim and the ball, one pass away
+      tx = rim.x + (handler.pos.x - rim.x) * 0.45;
+      tz = clamp(handler.pos.z * 0.55, -2.6, 2.6);
     }
     if (manInPaint) {
       // front the post (stand on the ball side)

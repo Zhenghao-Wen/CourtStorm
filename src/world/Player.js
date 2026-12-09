@@ -570,8 +570,22 @@ export class Player {
 
   beginShot(kind = 'jumper') {
     if (this.action) return;
-    const durations = { jumper: 0.92, freeThrow: 1.15, layup: 0.82, dunk: 1.0 };
-    const releases = { jumper: 0.47, freeThrow: 0.68, layup: 0.42, dunk: 0.52 };
+    const durations = {
+      jumper: 0.92,
+      freeThrow: 1.15,
+      layup: 0.82,
+      dunk: 1.0,
+      stepback: 1.0,
+      eurostep: 0.88,
+    };
+    const releases = {
+      jumper: 0.47,
+      freeThrow: 0.68,
+      layup: 0.42,
+      dunk: 0.52,
+      stepback: 0.56,
+      eurostep: 0.44,
+    };
     this.action = {
       type: 'shoot',
       kind,
@@ -583,6 +597,20 @@ export class Player {
     };
     this.state = 'shoot';
     this.hasBall = true; // ball stays until Game launches it
+  }
+
+  beginPumpFake() {
+    if (this.action || !this.hasBall) return false;
+    this.action = {
+      type: 'pumpfake',
+      t: 0,
+      duration: 0.55,
+      release: 999,
+      released: true,
+      faceAngle: this.facing,
+    };
+    this.state = 'pumpfake';
+    return true;
   }
 
   beginPass(faceAngle = this.facing) {
@@ -746,6 +774,21 @@ export class Player {
 
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
+
+    // Signature move footwork: step-back retreat / euro-step lateral lunge.
+    if (this.action?.type === 'shoot') {
+      const a = this.action;
+      if (a.kind === 'stepback' && a.t > 0.02 && a.t < 0.34) {
+        const f = a.faceAngle ?? this.facing;
+        this.pos.x -= Math.sin(f) * 4.6 * dt;
+        this.pos.z -= Math.cos(f) * 4.6 * dt;
+      } else if (a.kind === 'eurostep' && a.t > 0.02 && a.t < 0.30) {
+        const f = a.faceAngle ?? this.facing;
+        const side = a.euroSide ?? 1;
+        this.pos.x += Math.cos(f) * side * 2.3 * dt;
+        this.pos.z += -Math.sin(f) * side * 2.3 * dt;
+      }
+    }
     this.speed = Math.hypot(this.vel.x, this.vel.z);
 
     // keep players on the apron
@@ -962,6 +1005,8 @@ export class Player {
         const isFt = kind === 'freeThrow';
         const isDunk = kind === 'dunk';
         const isLayup = kind === 'layup';
+        const isStep = kind === 'stepback';
+        const isEuro = kind === 'eurostep';
         if (isFt) {
           bodyY -= 0.02;
           t.kneeR.x = 0.3 * (1 - ease) + 0.05;
@@ -970,7 +1015,20 @@ export class Player {
           t.thighL.x = -0.1;
         } else {
           const jump = Math.sin(Math.PI * clamp((action.t - 0.02) / (action.duration - 0.02), 0, 1));
-          bodyY += jump * (isDunk ? 0.62 : isLayup ? 0.5 : 0.3);
+          bodyY += jump * (isDunk ? 0.62 : isLayup ? 0.5 : isEuro ? 0.4 : 0.3);
+          if (isStep) {
+            bodyY += jump * 0.18;
+            t.torso.x -= 0.12 * ease;
+            t.thighR.x = -0.45;
+            t.thighL.x = 0.1;
+          }
+          if (isEuro) {
+            bodyY += jump * 0.45;
+            t.torso.z = 0.24;
+            t.thighR.x = -0.85;
+            t.thighL.x = 0.2;
+            t.kneeR.x = 1.2;
+          }
           const crouch = smoothstep(clamp(action.t / 0.22, 0, 1)) * (1 - smoothstep(clamp((action.t - 0.16) / 0.22, 0, 1)));
           bodyY -= crouch * 0.12;
           t.kneeR.x = lerp(0.75, 0.12, ease) + crouch * 0.2;
@@ -1005,7 +1063,7 @@ export class Player {
           t.ankleR.x = 0.25 * Math.sin(after * Math.PI);
           t.ankleL.x = 0.25 * Math.sin(after * Math.PI);
         }
-        if (isLayup || isDunk) {
+        if (isLayup || isDunk || isEuro) {
           t.shoulderR.x = -2.6 - ease * 0.3;
           t.shoulderL.x = -0.5;
           t.shoulderL.z = -1.0;
@@ -1014,6 +1072,27 @@ export class Player {
           t.thighR.x = -0.9 * ease;
           t.kneeR.x = 1.4;
         }
+        if (isStep) {
+          t.shoulderR.x = lerp(-2.9, -2.96, after);
+          t.shoulderL.x = lerp(-2.9, -2.96, after);
+          t.elbowR.x = -0.08;
+          t.elbowL.x = -0.08;
+        }
+      } else if (action.type === 'pumpfake') {
+        const up = smoothstep(clamp(action.t / 0.22, 0, 1));
+        const settle = smoothstep(clamp((action.t - 0.30) / 0.25, 0, 1));
+        const lift = up * (1 - settle);
+        t.shoulderR.x = lerp(-0.2, -2.35, lift);
+        t.shoulderL.x = lerp(-0.2, -2.35, lift);
+        t.elbowR.x = lerp(-1.05, -0.35, lift);
+        t.elbowL.x = lerp(-1.05, -0.35, lift);
+        t.shoulderR.z = 0.25;
+        t.shoulderL.z = -0.25;
+        t.torso.x = 0.12 - lift * 0.1;
+        t.kneeR.x = 0.35;
+        t.kneeL.x = 0.35;
+        t.head.x = -0.08 * lift;
+        bodyY -= 0.03 * lift;
       } else if (action.type === 'pass') {
         const rp = clamp(action.t / action.release, 0, 1);
         const after = action.t > action.release;
@@ -1139,6 +1218,13 @@ export class Player {
       }
       out.copy(chest).lerp(handPos, ease);
       return out;
+    }
+    if (this.action?.type === 'pumpfake') {
+      const rp = clamp(this.action.t / 0.28, 0, 1);
+      const chest = this.localToWorld(0, 1.34, 0.22, new THREE.Vector3());
+      const handPos = new THREE.Vector3();
+      this.armR.anchor.getWorldPosition(handPos);
+      return out.copy(chest).lerp(handPos, smoothstep(rp) * 0.85);
     }
     if (this.action?.type === 'pass') {
       return this.localToWorld(0.0, 1.3, 0.3, out);

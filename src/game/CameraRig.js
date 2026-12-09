@@ -9,6 +9,9 @@ export class CameraRig {
     this.mode = 'intro';
     this.thirdSign = 1;
     this.thirdSnap = true;
+    this.replayClip = null;
+    this.replayT = 0;
+    this.replaySnap = true;
     this.focus = new THREE.Vector3(0, 0, 0);
     this.desiredFocus = new THREE.Vector3(0, 0, 0);
     this.look = new THREE.Vector3(0, 1, 0);
@@ -30,6 +33,17 @@ export class CameraRig {
     this.mode = mode;
     this.transition = 0;
     if (mode === 'third') this.thirdSnap = true;
+    if (mode === 'replay') this.replaySnap = true;
+  }
+
+  setReplay(clip) {
+    this.replayClip = clip;
+    this.replayT = 0;
+    this.replaySnap = true;
+  }
+
+  clearReplay() {
+    this.replayClip = null;
   }
 
   setZoom(z) {
@@ -56,6 +70,13 @@ export class CameraRig {
       desiredLook.set(0, 1.2, 0);
       cam.position.lerp(desiredPos, 1 - Math.exp(-1.8 * dt));
       this.look.lerp(desiredLook, 1 - Math.exp(-2.5 * dt));
+      cam.lookAt(this.look);
+      return;
+    }
+
+    if (this.mode === 'replay' && game) {
+      this.updateReplay(dt, game);
+      this.applyShake(dt);
       cam.lookAt(this.look);
       return;
     }
@@ -209,6 +230,43 @@ export class CameraRig {
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
+    }
+  }
+
+  updateReplay(dt, game) {
+    this.replayT += dt;
+    const clip = this.replayClip;
+    const sign = clip?.sign ?? (game.ball.pos.x >= 0 ? 1 : -1);
+    const ball = game.ball.pos;
+    // Stay on the court side, slightly above the action, and drift for a
+    // cinematic feel. Follow the ball so the shot is always in frame.
+    const target = new THREE.Vector3(
+      clamp(ball.x, -13.2, 13.2),
+      Math.max(0.8, ball.y),
+      clamp(ball.z, -6.8, 6.8)
+    );
+    const drift = Math.sin(this.replayT * 0.55) * 0.55;
+    const desiredPos = new THREE.Vector3(
+      target.x - sign * (4.8 + drift),
+      3.8 + Math.sin(this.replayT * 0.8) * 0.25,
+      clamp(target.z + 5.0, -9.0, 9.0)
+    );
+    const desiredLook = new THREE.Vector3(target.x, target.y, target.z);
+    if (this.replaySnap) {
+      this.camera.position.copy(desiredPos);
+      this.look.copy(desiredLook);
+      this.replaySnap = false;
+    } else {
+      this.camera.position.x = damp(this.camera.position.x, desiredPos.x, 3.2, dt);
+      this.camera.position.y = damp(this.camera.position.y, desiredPos.y, 3.2, dt);
+      this.camera.position.z = damp(this.camera.position.z, desiredPos.z, 3.2, dt);
+      this.look.x = damp(this.look.x, desiredLook.x, 5.5, dt);
+      this.look.y = damp(this.look.y, desiredLook.y, 5.5, dt);
+      this.look.z = damp(this.look.z, desiredLook.z, 5.5, dt);
+    }
+    if (Math.abs(this.camera.fov - 49) > 0.01) {
+      this.camera.fov = 49;
+      this.camera.updateProjectionMatrix();
     }
   }
 

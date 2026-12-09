@@ -374,6 +374,7 @@ export const SETTINGS_DEFAULT = {
   music: true,
   crowd: true,
   slowMo: true,
+  replays: true,
   showHints: true,
 };
 

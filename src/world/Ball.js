@@ -485,8 +485,8 @@ export class Ball {
     const chestY = receiver.pos.y + 1.35;
     if (
       p.elapsed > 0.1 &&
-      horiz < 0.7 &&
-      this.pos.y < chestY + 0.9 &&
+      horiz < 1.0 &&
+      this.pos.y < chestY + 1.0 &&
       this.pos.y > 0.2
     ) {
       this.state = 'held';

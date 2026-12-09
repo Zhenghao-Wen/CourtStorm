@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#05080e" />
-    <meta name="description" content="CourtStorm 风暴篮球 — 一款使用 HTML + Three.js 制作的 5v5 俯视篮球对战游戏。" />
+    <meta name="description" content="CourtStorm 风暴篮球 — 一款使用 HTML + Three.js 制作的 5v5 第三人称篮球对战游戏，含 AI 战术、高光回放与触屏操作。" />
     <title>COURTSTORM · 风暴篮球</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
@@ -82,6 +82,7 @@
             <span><b>E</b> 传球</span>
             <span><b>Q</b> 抢断</span>
             <span><b>Shift</b> 冲刺</span>
+            <span><b>V</b> 技巧</span>
             <span><b>Tab</b> 换防</span>
           </div>
         </div>
@@ -89,6 +90,11 @@
         <div class="minimap-wrap">
           <div class="minimap-title"><span>战术雷达</span><span id="minimap-pos">OFFENSE</span></div>
           <canvas id="minimap" width="240" height="132"></canvas>
+        </div>
+
+        <div id="commentary" class="commentary">
+          <span class="pa-badge">PA</span>
+          <span id="commentary-text" class="commentary-text"></span>
         </div>
 
         <div id="toast" class="toast"></div>
@@ -205,6 +211,13 @@
                 <button class="chip" data-value="off">音乐关</button>
               </div>
             </div>
+            <div class="setting-row">
+              <span class="setting-label">即时回放</span>
+              <div class="chips" data-setting="replays">
+                <button class="chip active" data-value="on">回放开</button>
+                <button class="chip" data-value="off">回放关</button>
+              </div>
+            </div>
           </div>
 
           <div class="menu-actions">
@@ -236,6 +249,8 @@
               <div><b>C</b><span>切换第三人称跟随 / 高空俯视</span></div>
               <div><b>Esc</b><span>暂停 / 继续</span></div>
               <div><b>M</b><span>静音</span></div>
+              <div><b>V / 技巧按钮</b><span>进攻时：靠近篮筐做欧洲步，远离篮筐做后撤步；轻点投篮键可假投</span></div>
+              <div><b>空中接力</b><span>把球传给正切入篮下的队友，会自动完成空接扣篮</span></div>
               <div><b>操作方式</b><span>菜单可切换 自动识别 / 触屏摇杆按钮 / 键盘，触屏模式同时支持鼠标拖动</span></div>
             </div>
             <div class="howto-tips">
@@ -297,9 +312,24 @@
             <table id="boxscore" class="boxscore"></table>
           </div>
           <div class="end-actions">
+            <button id="btn-highlight" class="secondary-btn hidden">观看本场最佳镜头</button>
             <button id="btn-rematch" class="primary-btn">再来一场</button>
             <button id="btn-menu" class="secondary-btn">返回菜单</button>
           </div>
+        </div>
+      </div>
+
+      <!-- ================= REPLAY ================= -->
+      <div id="replay-overlay" class="replay-overlay hidden">
+        <div class="replay-scanlines"></div>
+        <div class="replay-top">
+          <span class="replay-tag">REPLAY</span>
+          <span id="replay-label" class="replay-label">高光回放</span>
+          <span id="replay-mode" class="replay-mode">SLOW MOTION</span>
+        </div>
+        <div class="replay-bottom">
+          <div class="replay-progress"><div id="replay-progress"></div></div>
+          <button id="btn-skip-replay" class="replay-skip">跳过回放 · SPACE</button>
         </div>
       </div>
 

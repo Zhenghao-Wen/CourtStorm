@@ -25,11 +25,13 @@ export class Arena {
     this.ribbonTimer = 0;
     this.jumboTimer = 0;
     this.crowdTimer = 0;
+    this.lightShow = 0;
     this.ribbon = factory.createRibbonBoard();
     this.jumbo = factory.createJumbotron();
 
     this.buildBowl();
     this.buildCrowd();
+    this.buildCrowdFlashes();
     this.buildRibbon();
     this.buildJumbotron();
     this.buildBanners();
@@ -250,6 +252,44 @@ export class Arena {
     this.crowdDefs = defs;
     this.crowdDummy = dummy;
     this.crowdBodies = bodies;
+  }
+
+  buildCrowdFlashes() {
+    const count = 54;
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(count * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const tex = this.factory.createFlashSprite();
+    const mat = new THREE.PointsMaterial({
+      map: tex,
+      size: 0.62,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      sizeAttenuation: true,
+    });
+    this.flashPoints = new THREE.Points(geo, mat);
+    this.flashPoints.visible = false;
+    this.flashPoints.frustumCulled = false;
+    this.group.add(this.flashPoints);
+    this.flashPositions = positions;
+    this.flashTime = 0;
+  }
+
+  triggerCrowdFlash() {
+    if (!this.flashPoints || !this.crowdDefs?.length) return;
+    const pos = this.flashPositions;
+    for (let i = 0; i < 54; i++) {
+      const d = this.crowdDefs[Math.floor(this.rng() * this.crowdDefs.length)];
+      pos[i * 3] = d.x + (this.rng() - 0.5) * 0.4;
+      pos[i * 3 + 1] = d.y + 0.55;
+      pos[i * 3 + 2] = d.z + (this.rng() - 0.5) * 0.4;
+    }
+    this.flashPoints.geometry.attributes.position.needsUpdate = true;
+    this.flashTime = 1.0;
+    this.flashPoints.visible = true;
   }
 
   // ---------------------------------------------------------------------------
@@ -559,6 +599,8 @@ export class Arena {
         })
       );
       cone.position.set(x, 14, z);
+      this.beams = this.beams || [];
+      this.beams.push(cone.material);
       this.group.add(cone);
     }
     // speaker / scoreboard rig
@@ -685,6 +727,11 @@ export class Arena {
     this.targetExcitement = Math.max(0, Math.min(1.4, value));
   }
 
+  triggerLightShow() {
+    this.lightShow = 2.5;
+    this.triggerCrowdFlash();
+  }
+
   update(dt, state, message) {
     this.time += dt;
     this.excitement += (this.targetExcitement - this.excitement) * (1 - Math.exp(-2 * dt));
@@ -694,7 +741,22 @@ export class Arena {
     this.crowdTimer += dt;
     if (this.crowdTimer >= 0.05) {
       this.crowdTimer = 0;
+    this.lightShow = 0;
       this.updateCrowd();
+    }
+
+    // camera flashes in the crowd
+    if (this.flashTime > 0) {
+      this.flashTime = Math.max(0, this.flashTime - dt);
+      const p = 1 - this.flashTime;
+      this.flashPoints.material.opacity = Math.sin(Math.min(1, p) * Math.PI) * 0.95;
+      if (this.flashTime <= 0) this.flashPoints.visible = false;
+    }
+    // arena light show
+    if (this.lightShow > 0) {
+      this.lightShow = Math.max(0, this.lightShow - dt);
+      const pulse = 0.022 + (0.5 + 0.5 * Math.sin(this.time * 12)) * 0.11 * (this.lightShow / 2.5);
+      if (this.beams) for (const m of this.beams) m.opacity = pulse;
     }
 
     // jumbotron floats a little and updates slowly
