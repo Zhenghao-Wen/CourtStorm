@@ -436,6 +436,26 @@ export class AI {
       return;
     }
 
+    // Never launch from the backcourt or from logo range with a full clock.
+    // Advance under control, look for an outlet, and only then run the half-
+    // court action. This prevents the "cross half court and jack it" behavior.
+    const frontcourt = p.pos.x * attack > 0.4;
+    if (!p.action && clock > 3.2 && (!frontcourt || dist > 9.4)) {
+      if (ai.passCd <= 0) {
+        const mate = g.findBestPassTarget(p);
+        if (mate && dist2D(mate.pos.x, mate.pos.z, hoop.x, 0) < Math.max(4.5, dist - 3)) {
+          g.requestPass(p, mate);
+          ai.passCd = 1.1;
+          ai.think = 0.35;
+          g.logEvent?.('advancePass', { from: p.name, to: mate.name });
+          return;
+        }
+      }
+      this.steer(p, hoop.x - attack * 7.2, clamp(p.pos.z, -3.4, 3.4), true, 0.92);
+      ai.spot = null;
+      return;
+    }
+
     // Pick-and-roll: find a screener rolling to the rim.
     if (ai.passCd <= 0 && !p.action) {
       for (const mate of team.players) {
@@ -460,9 +480,11 @@ export class AI {
     }
 
     // ----- must get a shot up -------------------------------------------
+    const inShootingRange = dist <= 9.4;
+    const lastSecondHeave = clock < 1.6 && dist < 15;
     const mustShoot =
-      clock < 2.4 ||
-      (clock < 4.8 && evalShot.quality > 0.16) ||
+      (clock < 2.4 && (inShootingRange || lastSecondHeave)) ||
+      (clock < 4.8 && inShootingRange && evalShot.quality > 0.16) ||
       (ai.holdTime > 10.5 && dist < 7.2);
     if (!p.action && mustShoot) {
       g.requestShot(p, {
@@ -488,6 +510,7 @@ export class AI {
     if (
       !p.action &&
       dist > 1.55 &&
+      dist <= 9.2 &&
       (evalShot.quality > shootThreshold ||
         (open && evalShot.quality > 0.33) ||
         (dist < 4.8 && evalShot.quality > 0.3))

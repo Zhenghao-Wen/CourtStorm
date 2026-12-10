@@ -69,6 +69,9 @@ export class Player {
     this.lastDirAngle = 0;
     this.crossoverCooldown = 0;
     this.time = 0;
+    this.turnLean = 0;
+    this.sideLean = 0;
+    this.gait = ((this.number ?? 1) % 5) * 0.11;
 
     this.jumpY = 0;
     this.jumpVel = 0;
@@ -83,6 +86,7 @@ export class Player {
       steals: 0,
       blocks: 0,
       fouls: 0,
+      plusMinus: 0,
       fgm: 0,
       fga: 0,
       tpm: 0,
@@ -174,10 +178,15 @@ export class Player {
     waistband.position.y = 0.1;
     this.hips.add(waistband);
 
-    // torso
+    // torso — a separate spine joint lets the character bend at the waist
+    // instead of rotating the whole upper body as one stiff block.
+    this.spine = new THREE.Group();
+    this.spine.position.y = 0.12;
+    this.hips.add(this.spine);
+
     this.torso = new THREE.Group();
-    this.torso.position.y = 0.12;
-    this.hips.add(this.torso);
+    this.torso.position.y = 0;
+    this.spine.add(this.torso);
     const jerseyPts = [
       new THREE.Vector2(0.185, 0),
       new THREE.Vector2(0.205, 0.06),
@@ -450,6 +459,7 @@ export class Player {
 
     // targets for every joint
     this.j = {
+      spine: this.spine,
       torso: this.torso,
       hips: this.hips,
       head: this.headGroup,
@@ -829,7 +839,20 @@ export class Player {
     }
     this.targetFacing = target;
     const turnRate = this.action ? 6 : this.speed > 3 ? 10 : 14;
+    const turnDelta = angleDiff(target, this.facing);
     this.facing = dampAngle(this.facing, target, turnRate, dt);
+    // Lean into cuts and lateral movement. This is applied at the spine so
+    // the feet keep their own balance while the upper body carries momentum.
+    const rightX = Math.cos(this.facing);
+    const rightZ = -Math.sin(this.facing);
+    const strafe = this.vel.x * rightX + this.vel.z * rightZ;
+    this.sideLean = damp(this.sideLean, clamp(strafe * 0.035, -0.16, 0.16), 7, dt);
+    this.turnLean = damp(
+      this.turnLean,
+      clamp(turnDelta * 0.8 + this.sideLean, -0.42, 0.42),
+      7,
+      dt
+    );
   }
 
   updateDribble(dt, game) {
@@ -884,39 +907,62 @@ export class Player {
       this.runPhase += dt * (5.2 + speed * 1.05);
     }
     const loco = speed > 0.15 ? amp : 0;
-    const swing = Math.sin(phase);
-    const swingB = Math.sin(phase + Math.PI);
+    const gait = this.gait || 0;
+    const swing = Math.sin(phase + gait);
+    const swingB = Math.sin(phase + Math.PI + gait);
+    const lean = this.turnLean || 0;
 
-    t.thighR.x = swing * 0.72 * loco;
-    t.thighL.x = swingB * 0.72 * loco;
-    t.kneeR.x = 0.08 + Math.max(0, Math.sin(phase + 2.0)) * 0.95 * loco;
-    t.kneeL.x = 0.08 + Math.max(0, Math.sin(phase + Math.PI + 2.0)) * 0.95 * loco;
-    t.ankleR.x = -t.kneeR.x * 0.22;
-    t.ankleL.x = -t.kneeL.x * 0.22;
-    t.hips.y = -swing * 0.07 * loco;
-    t.torso.y = swing * 0.06 * loco;
-    t.torso.x = 0.045 + speed * 0.009;
-    t.hips.z = swing * 0.02 * loco;
+    // Longer stride, higher knee lift, foot roll and a two-beat vertical bob.
+    t.thighR.x = swing * 0.84 * loco;
+    t.thighL.x = swingB * 0.84 * loco;
+    t.kneeR.x = 0.07 + Math.max(0, Math.sin(phase + gait + 2.0)) * 1.08 * loco;
+    t.kneeL.x = 0.07 + Math.max(0, Math.sin(phase + gait + Math.PI + 2.0)) * 1.08 * loco;
+    t.ankleR.x = -t.kneeR.x * 0.3 + Math.sin(phase + gait + 1.1) * 0.16 * loco;
+    t.ankleL.x = -t.kneeL.x * 0.3 + Math.sin(phase + gait + Math.PI + 1.1) * 0.16 * loco;
 
-    t.shoulderR.x = -swingB * 0.48 * loco;
-    t.shoulderL.x = -swing * 0.48 * loco;
-    t.shoulderR.z = 0.1;
-    t.shoulderL.z = -0.1;
-    t.elbowR.x = -0.28 - Math.max(0, swingB) * 0.25 * loco;
-    t.elbowL.x = -0.28 - Math.max(0, swing) * 0.25 * loco;
-    bodyY += Math.abs(Math.sin(phase * 2)) * 0.025 * loco;
+    // Hips and shoulders counter-rotate while the spine bends into the turn.
+    t.hips.y = -swing * 0.13 * loco;
+    t.spine.y = swing * 0.055 * loco;
+    t.torso.y = swing * 0.09 * loco;
+    t.spine.x = 0.032 + speed * 0.005;
+    t.torso.x = 0.018 + speed * 0.003;
+    t.hips.z = -lean * 0.18 + swing * 0.025 * loco;
+    t.spine.z = lean * 0.58 + swing * 0.016 * loco;
+    t.torso.z = lean * 0.24;
+
+    // Arms swing in opposition to the legs, with elbows leading the motion.
+    t.shoulderR.x = -swingB * 0.72 * loco - 0.02;
+    t.shoulderL.x = -swing * 0.72 * loco - 0.02;
+    t.shoulderR.y = swing * 0.045 * loco;
+    t.shoulderL.y = swing * 0.045 * loco;
+    t.shoulderR.z = 0.12 + swing * 0.025 * loco;
+    t.shoulderL.z = -0.12 + swing * 0.025 * loco;
+    t.elbowR.x = -0.32 - Math.max(0, swingB) * 0.48 * loco;
+    t.elbowL.x = -0.32 - Math.max(0, swing) * 0.48 * loco;
+    bodyY += Math.abs(Math.sin(phase * 2 + gait)) * 0.04 * loco;
+    t.head.y -= swing * 0.035 * loco;
+    t.head.x += Math.sin(phase * 2 + gait) * 0.012 * loco;
 
     // Idle breathing / weight shift keeps the characters alive while standing.
     const isIdle = speed < 0.35 && !action;
     if (isIdle) {
       const b = Math.sin(this.time * 1.75 + this.number * 0.7);
-      bodyY += b * 0.004;
-      t.torso.x += b * 0.009;
-      t.shoulderR.z += b * 0.018;
-      t.shoulderL.z -= b * 0.018;
-      t.kneeR.x += 0.015;
-      t.kneeL.x += 0.015;
-      t.head.y = Math.sin(this.time * 0.9 + this.number) * 0.05;
+      const sway = Math.sin(this.time * 0.82 + this.number * 0.95);
+      bodyY += b * 0.005;
+      t.torso.x += b * 0.01;
+      t.spine.x += b * 0.008;
+      t.spine.z += sway * 0.026;
+      t.hips.z += sway * 0.018;
+      t.torso.y += sway * 0.035;
+      t.hips.y += sway * 0.015;
+      t.shoulderR.z += b * 0.025 + sway * 0.018;
+      t.shoulderL.z -= b * 0.025 + sway * 0.018;
+      t.shoulderR.x += sway * 0.03;
+      t.shoulderL.x -= sway * 0.03;
+      t.kneeR.x += 0.02 + Math.max(0, sway) * 0.03;
+      t.kneeL.x += 0.02 + Math.max(0, -sway) * 0.03;
+      t.head.y = Math.sin(this.time * 0.55 + this.number) * 0.16;
+      t.head.z = -sway * 0.025;
     }
 
     // Heads follow the ball / basket instead of staying locked to the chest.
@@ -951,6 +997,13 @@ export class Player {
       t.elbowR.x = -0.85;
       t.elbowL.x = -0.85;
       t.head.x = -0.04;
+      const hand = Math.sin(this.time * 3.2 + phase * 0.45) * 0.13;
+      t.spine.z += this.turnLean * 0.18;
+      t.spine.x += 0.035;
+      t.shoulderR.z += hand;
+      t.shoulderL.z -= hand;
+      t.elbowR.x -= Math.max(0, hand) * 0.35;
+      t.elbowL.x -= Math.max(0, -hand) * 0.35;
       // wide lateral steps while shuffling
       t.thighR.y = 0.15 * Math.sin(phase) * loco;
       t.thighL.y = -0.15 * Math.sin(phase) * loco;
@@ -987,10 +1040,19 @@ export class Player {
       }
       if (this.crossoverT > 0) {
         const k = this.crossoverT / 0.26;
-        t.torso.y += Math.sin(k * Math.PI) * 0.18;
-        bodyY -= Math.sin(k * Math.PI) * 0.035;
+        const snap = Math.sin(k * Math.PI);
+        t.torso.y += snap * 0.2;
+        t.spine.y += snap * 0.16;
+        t.hips.y -= snap * 0.14;
+        t.head.y -= snap * 0.1;
+        t.shoulderR.z += snap * 0.1 * side;
+        t.shoulderL.z += snap * 0.1 * side;
+        bodyY -= snap * 0.045;
       }
+      t.hips.z += Math.sin(this.dribblePhase) * 0.018;
+      t.spine.z += this.turnLean * 0.16;
       t.head.x = 0.05;
+      t.head.z = Math.sin(this.time * 1.8 + this.number) * 0.025;
     }
 
     // Actions -------------------------------------------------------------
@@ -1031,6 +1093,8 @@ export class Player {
           }
           const crouch = smoothstep(clamp(action.t / 0.22, 0, 1)) * (1 - smoothstep(clamp((action.t - 0.16) / 0.22, 0, 1)));
           bodyY -= crouch * 0.12;
+          t.spine.x += crouch * 0.12;
+          t.spine.y += (isStep ? -0.12 : isEuro ? 0.1 : 0.03) * ease;
           t.kneeR.x = lerp(0.75, 0.12, ease) + crouch * 0.2;
           t.kneeL.x = lerp(0.75, 0.12, ease) + crouch * 0.2;
           t.thighR.x = lerp(-0.28, -0.05, ease);
@@ -1051,15 +1115,17 @@ export class Player {
         t.elbowR.x = lerp(-1.05, -0.1, ease);
         t.elbowL.x = lerp(-1.0, -0.1, ease);
         t.torso.x = lerp(0.12, -0.02, ease);
+        t.spine.x += lerp(0.08, -0.035, ease);
+        t.spine.y += 0.07 * Math.sin(rp * Math.PI);
         t.head.x = -0.12 * ease;
         if (after > 0) {
-          // follow through
+          // follow through / wrist snap / hanging legs
           t.shoulderR.x = -2.9;
           t.shoulderL.x = -2.9;
           t.shoulderR.z = 0.1;
           t.shoulderL.z = -0.1;
-          t.elbowR.x = -0.08;
-          t.elbowL.x = -0.08;
+          t.elbowR.x = -0.08 - Math.sin(after * Math.PI) * 0.12;
+          t.elbowL.x = -0.08 - Math.sin(after * Math.PI) * 0.12;
           t.ankleR.x = 0.25 * Math.sin(after * Math.PI);
           t.ankleL.x = 0.25 * Math.sin(after * Math.PI);
         }
@@ -1095,6 +1161,8 @@ export class Player {
         bodyY -= 0.03 * lift;
       } else if (action.type === 'pass') {
         const rp = clamp(action.t / action.release, 0, 1);
+        t.spine.y += 0.12 * Math.sin(rp * Math.PI);
+        t.spine.x += 0.05;
         const after = action.t > action.release;
         const push = smoothstep(rp);
         t.shoulderR.x = lerp(-0.3, -1.15, push);
@@ -1109,6 +1177,8 @@ export class Player {
         t.thighL.x = 0.05;
       } else if (action.type === 'steal') {
         const rp = clamp(action.t / action.duration, 0, 1);
+        t.spine.y -= 0.18 * Math.sin(rp * Math.PI);
+        t.spine.x += 0.08;
         const swipe = Math.sin(rp * Math.PI);
         t.shoulderR.x = -0.4 - swipe * 1.0;
         t.shoulderR.z = 0.25 + swipe * 0.5;
@@ -1122,6 +1192,7 @@ export class Player {
         t.kneeR.x = 0.55;
         t.kneeL.x = 0.45;
       } else if (action.type === 'jump') {
+        t.spine.x += 0.05;
         t.shoulderR.x = -2.85;
         t.shoulderL.x = -2.85;
         t.shoulderR.z = 0.18;
@@ -1153,6 +1224,12 @@ export class Player {
       }
     }
 
+    // Tiny overlapping motion keeps joints from freezing between cycles.
+    const idleBreath = Math.sin(this.time * 1.7 + this.number * 0.8);
+    t.head.x += idleBreath * 0.006;
+    t.shoulderR.z += idleBreath * 0.006;
+    t.shoulderL.z -= idleBreath * 0.006;
+
     // jump offset + a short landing dip
     bodyY += this.jumpY;
     if (this.landTimer > 0) {
@@ -1160,6 +1237,7 @@ export class Player {
       bodyY -= Math.sin(p * Math.PI) * 0.055;
       t.kneeR.x += Math.sin(p * Math.PI) * 0.35;
       t.kneeL.x += Math.sin(p * Math.PI) * 0.3;
+      t.spine.x += Math.sin(p * Math.PI) * 0.1;
     }
     this.bodyTargetY = bodyY;
     this.hipsTargetY = 0.99;
@@ -1167,11 +1245,22 @@ export class Player {
 
   applyPose(dt) {
     this.landTimer = Math.max(0, this.landTimer - dt);
-    const lambda = 22;
-    const k = 1 - Math.exp(-lambda * dt);
     for (const key in this.j) {
       const joint = this.j[key];
       const t = this.targets[key];
+      const isCore = key === 'hips' || key === 'spine' || key === 'torso';
+      // The torso/spine lag a touch behind the limbs, creating natural drag
+      // instead of every joint arriving on exactly the same frame.
+      const lambda = this.action
+        ? isCore
+          ? 20
+          : 29
+        : isCore
+          ? 17
+          : key === 'head'
+            ? 20
+            : 25;
+      const k = 1 - Math.exp(-lambda * dt);
       joint.rotation.x += (t.x - joint.rotation.x) * k;
       joint.rotation.y += (t.y - joint.rotation.y) * k;
       joint.rotation.z += (t.z - joint.rotation.z) * k;

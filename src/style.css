@@ -1235,6 +1235,118 @@ button {
   text-align: center;
 }
 
+.pause-panel {
+  width: min(920px, 92vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.pause-panel h2 {
+  margin-bottom: 2px;
+}
+
+.pause-panel .pause-score {
+  font-size: 44px;
+  margin: 0 0 12px;
+}
+
+.pause-stats {
+  text-align: left;
+  margin-bottom: 16px;
+}
+
+.pause-stats-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0 2px 6px;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+
+.pause-stats-title span:last-child {
+  color: var(--gold);
+}
+
+.pause-stats-wrap {
+  max-height: 48vh;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(3, 7, 13, 0.28);
+}
+
+.pause-boxscore {
+  font-size: 10.5px;
+}
+
+.pause-boxscore thead th {
+  padding: 6px 5px;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.pause-boxscore td {
+  padding: 3px 5px;
+}
+
+.pause-boxscore tr.pause-team-row td {
+  padding-top: 8px;
+  padding-bottom: 5px;
+  color: var(--gold);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  background: rgba(246, 196, 83, 0.045);
+  border-top: 1px solid rgba(246, 196, 83, 0.14);
+}
+
+.boxscore .pm-pos {
+  color: #69e2a1;
+  font-weight: 700;
+}
+
+.boxscore .pm-neg {
+  color: #ff7b86;
+  font-weight: 700;
+}
+
+.boxscore .pm-zero {
+  color: var(--muted);
+}
+
+.pause-panel .pause-buttons {
+  margin-top: auto;
+}
+
+@media (max-height: 620px) {
+  .pause-panel {
+    padding: 18px 22px;
+  }
+  .pause-panel h2 {
+    font-size: 28px;
+    margin: 2px 0;
+  }
+  .pause-panel .pause-score {
+    font-size: 32px;
+    margin-bottom: 8px;
+  }
+  .pause-stats-wrap {
+    max-height: 28vh;
+  }
+  .pause-panel .pause-hints {
+    margin-top: 9px;
+    font-size: 8px;
+  }
+  .pause-panel .primary-btn,
+  .pause-panel .secondary-btn {
+    padding: 9px 18px;
+    font-size: 12px;
+  }
+}
+
 .pause-kicker,
 .break-kicker,
 .end-kicker {

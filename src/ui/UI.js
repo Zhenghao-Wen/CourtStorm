@@ -72,6 +72,7 @@ export class UI {
       touchPass: document.querySelector('.touch-btn.pass'),
       touchSteal: document.querySelector('.touch-btn.steal'),
       pauseScore: $('pause-score'),
+      pauseBoxscore: $('pause-boxscore'),
       breakKicker: $('break-kicker'),
       breakTitle: $('break-title'),
       breakScore: $('break-score'),
@@ -212,6 +213,42 @@ export class UI {
       ? `${game.teams.home.score} : ${game.teams.away.score}`
       : '0 : 0';
     this.el.pauseScore.textContent = score;
+    this.renderPauseStats(game);
+  }
+
+  renderPauseStats(game) {
+    if (!this.el.pauseBoxscore || !game) return;
+    const rows = [];
+    for (const id of ['home', 'away']) {
+      const team = game.teams[id];
+      rows.push(`<tr class="pause-team-row ${id}-row"><td colspan="8">${team.abbr} · ${team.name} · ${team.score} 分</td></tr>`);
+      for (const p of team.players) {
+        const pm = p.stats.plusMinus || 0;
+        const pmClass = pm > 0 ? 'pm-pos' : pm < 0 ? 'pm-neg' : 'pm-zero';
+        const pmText = pm > 0 ? `+${pm}` : `${pm}`;
+        rows.push(`
+          <tr class="${id}-row">
+            <td><span class="team-tag">${p.number}</span> ${p.name} <span class="team-tag">${p.role}</span></td>
+            <td>${p.stats.points}</td>
+            <td>${p.stats.rebounds}</td>
+            <td>${p.stats.assists}</td>
+            <td>${p.stats.steals}</td>
+            <td>${p.stats.blocks}</td>
+            <td>${p.stats.fgm}-${p.stats.fga}</td>
+            <td class="${pmClass}">${pmText}</td>
+          </tr>
+        `);
+      }
+    }
+    this.el.pauseBoxscore.innerHTML = `
+      <thead>
+        <tr>
+          <th style="text-align:left">球员</th><th>分</th><th>板</th><th>助</th><th>断</th><th>帽</th><th>FG</th><th>+/-</th>
+        </tr>
+      </thead>
+      <tbody>${rows.join('')}</tbody>
+    `;
+    this.el.pauseBoxscore.parentElement.scrollTop = 0;
   }
 
   hidePause() {
@@ -271,6 +308,9 @@ export class UI {
             <td>${p.fgm}-${p.fga}</td>
             <td>${p.tpm}-${p.tpa}</td>
             <td>${p.ftm}-${p.fta}</td>
+            <td class="${p.plusMinus > 0 ? 'pm-pos' : p.plusMinus < 0 ? 'pm-neg' : 'pm-zero'}">${
+              p.plusMinus > 0 ? '+' + p.plusMinus : p.plusMinus
+            }</td>
           </tr>
         `);
       }
@@ -285,6 +325,7 @@ export class UI {
           <td>${team.fgm}-${team.fga}</td>
           <td>${team.tpm}-${team.tpa}</td>
           <td>${team.ftm}-${team.fta}</td>
+          <td></td>
         </tr>
       `);
     }
@@ -292,7 +333,7 @@ export class UI {
       <thead>
         <tr>
           <th style="text-align:left">球员</th><th>分</th><th>板</th><th>助</th><th>断</th><th>帽</th>
-          <th>FG</th><th>3PT</th><th>FT</th>
+          <th>FG</th><th>3PT</th><th>FT</th><th>+/-</th>
         </tr>
       </thead>
       <tbody>${rows.join('')}</tbody>

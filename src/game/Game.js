@@ -1025,6 +1025,9 @@ export class Game {
       points,
       quality: +makeChance.toFixed(2),
       release: +releaseQuality.toFixed(2),
+      dist: +dist.toFixed(1),
+      clock: +this.clock.toFixed(1),
+      frontcourt: player.pos.x * attack > 0.3,
     });
     this.cancelCharge();
     return true;
@@ -1479,6 +1482,7 @@ export class Game {
     const points = shot.points;
     team.score += points;
     shooter.stats.points += points;
+    this.applyPlusMinus(team.id, points);
     shooter.stats.fgm++;
     team.fgm++;
     if (points === 3) {
@@ -2208,6 +2212,7 @@ export class Game {
     shooter.stats.points++;
     shooter.team.ftm++;
     shooter.team.score++;
+    this.applyPlusMinus(shooter.team.id, 1);
     ft.results.push(true);
     ft.lastMade = true;
     ft.phase = 'result';
@@ -2492,6 +2497,7 @@ export class Game {
         steals: p.stats.steals,
         blocks: p.stats.blocks,
         fouls: p.stats.fouls,
+        plusMinus: p.stats.plusMinus,
         fgm: p.stats.fgm,
         fga: p.stats.fga,
         tpm: p.stats.tpm,
@@ -2543,6 +2549,13 @@ export class Game {
   // -------------------------------------------------------------------------
   // Misc
   // -------------------------------------------------------------------------
+  applyPlusMinus(teamId, points) {
+    const team = this.teams[teamId];
+    const other = this.teams[teamId === 'home' ? 'away' : 'home'];
+    for (const p of team.players) p.stats.plusMinus += points;
+    for (const p of other.players) p.stats.plusMinus -= points;
+  }
+
   announce(text) {
     this.ui?.commentary(text);
     this.audio?.paChime();

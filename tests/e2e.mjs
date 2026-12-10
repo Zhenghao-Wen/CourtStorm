@@ -145,12 +145,17 @@ async function main() {
     const cs = window.__CS__;
     cs.app.paused = false;
     cs.app.togglePause(true);
+    const table = document.getElementById('pause-boxscore');
     return {
       overlay: !document.getElementById('screen-pause').classList.contains('hidden'),
       paused: cs.app.game.paused,
+      statRows: table.querySelectorAll('tbody tr').length,
+      headers: [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim()),
     };
   });
   assert.ok(pauseState.overlay && pauseState.paused);
+  assert.equal(pauseState.statRows, 12, 'pause screen should list both rosters plus team rows');
+  assert.ok(pauseState.headers.includes('+/-'), 'pause stats should include plus/minus');
   await page.evaluate(() => {
     window.__CS__.app.togglePause(false);
     window.__CS__.app.paused = true;
@@ -330,9 +335,19 @@ async function main() {
     const g = cs.game;
     const oldAI = g.ai.update;
     g.ai.update = () => {};
+    g.eventLog.length = 0;
+    g.allPlayers.forEach((p) => {
+      p.action = null;
+      p.pendingPass = null;
+      p.pendingShot = null;
+      p.pendingSteal = null;
+      p.input.set(0, 0);
+      p.sprint = false;
+      p.vel.set(0, 0, 0);
+      p.ai.stealCd = 999;
+    });
     g.teams.away.players.forEach((p, i) => {
       p.setPosition(-12 + (i % 3) * 1.3, -6.5 + (i % 4) * 2.4);
-      p.ai.stealCd = 999;
     });
     cs.setHomeBall(6.5, 1.0);
     const receiver = g.teams.home.players[1];
@@ -519,7 +534,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, free throws, quarter break, AI shots, box score, mobile touch.');
+  console.log('E2E PASS — menu, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with +/-, AI shot-range guard, free throws, quarter break, box score, mobile touch.');
 }
 
 try {
