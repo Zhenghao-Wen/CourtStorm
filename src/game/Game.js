@@ -8,6 +8,8 @@ import {
   TEAMS,
   ROSTERS,
   DIFFICULTY,
+  KIT_PRESETS,
+  SHOE_TONES,
   isThreePointer,
   isInPaint,
   isOutOfBounds,
@@ -67,6 +69,7 @@ export class Game {
       away: this.createTeam('away'),
     };
     this.allPlayers = [...this.teams.home.players, ...this.teams.away.players];
+    this.applyKitSettings();
 
     this.ball = new Ball(this.scene, this.factory);
     this.ball.reset(new THREE.Vector3(0, 1.2, 0));
@@ -94,6 +97,7 @@ export class Game {
     this.alleyOopCooldown = 0;
     this.inboundPassRequired = false;
     this.inbounder = null;
+    this.inboundCountdown = 0;
     this.fastBreak = null;
     this.deadTimer = 0;
     this.inboundTimer = 0;
@@ -106,6 +110,7 @@ export class Game {
     this.pendingReplay = null;
     this.inboundPassRequired = false;
     this.inbounder = null;
+    this.inboundCountdown = 0;
     this.replay.reset();
     this.ft = null;
     this.lastScoredSign = 1;
@@ -115,6 +120,17 @@ export class Game {
 
     this.setControlled(this.teams.home.players[0]);
     this.updatePlayerFlags();
+  }
+
+  applyKitSettings() {
+    if (!this.teams) return;
+    const source = this.app?.settings || this.settings;
+    const homeIndex = clamp(Number(source.kitHome) || 0, 0, KIT_PRESETS.home.length - 1);
+    const awayIndex = clamp(Number(source.kitAway) || 0, 0, KIT_PRESETS.away.length - 1);
+    const shoeIndex = clamp(Number(source.shoeTone) || 0, 0, SHOE_TONES.length - 1);
+    const shoe = SHOE_TONES[shoeIndex].color;
+    for (const p of this.teams.home.players) p.setKit(KIT_PRESETS.home[homeIndex], shoe);
+    for (const p of this.teams.away.players) p.setKit(KIT_PRESETS.away[awayIndex], shoe);
   }
 
   createTeam(id) {
@@ -264,6 +280,7 @@ export class Game {
     this.pendingReplay = null;
     this.inboundPassRequired = false;
     this.inbounder = null;
+    this.inboundCountdown = 0;
     this.replay.reset();
     this.tipWinner = null;
     this.pendingQuarterEnd = false;
@@ -415,6 +432,17 @@ export class Game {
   }
 
   liveUpdate(dt) {
+    if (this.inboundPassRequired) {
+      this.inboundCountdown = Math.max(0, this.inboundCountdown - dt);
+      if (this.inboundCountdown <= 0) {
+        const teamId = this.possession;
+        const culprit = this.inbounder;
+        this.inboundPassRequired = false;
+        this.inbounder = null;
+        this.turnover(teamId, 'inbound5', { x: this.ball.pos.x, z: this.ball.pos.z }, culprit);
+        return;
+      }
+    }
     // Buzzer-beater drama: if the horn has sounded while a shot is still in
     // the air, play the flight out in slow motion before the replay.
     if (this.clock <= 0 && this.ball.state === 'shot' && this.settings.slowMo) {
@@ -429,6 +457,8 @@ export class Game {
     this.ai.update(dt);
     this.updatePlayerStates();
     for (const p of this.allPlayers) p.update(dt, this);
+    if (this.checkGoaltending()) return;
+    if (this.checkChargeFoul()) return;
     if (this.fastBreak) {
       this.fastBreak.timer -= dt;
       if (this.fastBreak.timer <= 0) this.fastBreak = null;
@@ -452,6 +482,25 @@ export class Game {
   updatePlayerStates() {
     for (const p of this.allPlayers) {
       p.teamHasBall = this.possession === p.team.id;
+      if (p.hasBall) {
+        p.setContest(false);
+        p.setBoxOut(false);
+        p.setChargeStance(false);
+      } else if (p !== this.controlled) {
+        const paint = isInPaint(p.pos.x, p.pos.z, p.team.id === 'home' ? -1 : 1);
+        if (this.ball.state !== 'shot' && this.ball.owner?.action?.type !== 'shoot') {
+          p.setContest(false);
+        }
+        const reboundPhase =
+          this.ball.state === 'shot' ||
+          (this.ball.state === 'loose' && this.lastShot && !this.lastShot.score);
+        p.setBoxOut(
+          reboundPhase &&
+            !p.jumping &&
+            (p.role === 'PF' || p.role === 'C') &&
+            paint
+        );
+      }
       if (p.action) continue;
       if (p.hasBall) p.state = 'dribble';
       else if (this.possession && p.team.id !== this.possession) p.state = 'defense';
@@ -668,6 +717,7 @@ export class Game {
     const switchPressed = this.app.input.consume('switch');
     const screenPressed = this.app.input.consume('screen');
     const blockPressed = this.app.input.consume('block');
+    const blockHeld = this.app.input.isDown('block');
     const skillPressed = this.app.input.consume('skill');
 
     if (this.charge.active) {
@@ -707,13 +757,20 @@ export class Game {
     }
     if (skillPressed) {
       if (hasBall) this.useSkill(c);
-      else this.requestJump(c);
+      else this.requestCharge(c);
     }
     if (screenPressed) {
       this.callScreen('home', c);
     }
-    if (blockPressed) {
-      this.requestJump(c);
+    if (hasBall) {
+      c.setContest(false);
+      c.setBoxOut(false);
+    } else if (this.state === 'live') {
+      const reboundPhase =
+        this.ball.state === 'shot' ||
+        (this.ball.state === 'loose' && this.lastShot && !this.lastShot.score);
+      c.setContest(blockHeld);
+      c.setBoxOut(blockHeld && reboundPhase);
     }
     if (switchPressed) {
       this.switchDefender();
@@ -912,6 +969,7 @@ export class Game {
     else if (defDist < 2.1) contest = 0.09;
     else if (defDist < 3.0) contest = 0.03;
     if (def?.jumpY > 0.18) contest += 0.05;
+    if (def?.contest && defDist < 2.8) contest += 0.06;
     base -= contest;
     if (player.speed > 2.4) base -= 0.04;
     base += (releaseQuality - 0.5) * 0.28;
@@ -1247,6 +1305,7 @@ export class Game {
     if (this.inboundPassRequired && player === this.inbounder) {
       this.inboundPassRequired = false;
       this.inbounder = null;
+      this.inboundCountdown = 0;
     }
     const receiver = data.receiver;
     if (this.ball.owner !== player) return;
@@ -1358,9 +1417,81 @@ export class Game {
 
   requestJump(player) {
     if (player.jumping) return false;
+    player.setContest(false);
+    player.setBoxOut(false);
+    player.setChargeStance(false);
     player.beginJump('block', 1.0);
     this.logEvent('jump', { player: player.name });
     return true;
+  }
+
+  requestCharge(player) {
+    if (this.state !== 'live' || !player || player.hasBall) return false;
+    if (player.jumping || player.chargeStance) return false;
+    player.setChargeStance(true);
+    this.ui?.toast('造进攻犯规', 'info', `${player.name} 站稳防守位置`);
+    this.logEvent('chargeStance', { player: player.name });
+    return true;
+  }
+
+  checkGoaltending() {
+    const ball = this.ball;
+    if (this.state !== 'live' || ball.state !== 'shot' || !ball.shot || ball.shot.scored) return false;
+    if (ball.vel.y >= 0) return false;
+    if (ball.pos.y < COURT.rimHeight - 0.15 || ball.pos.y > COURT.rimHeight + 0.9) return false;
+    const sign = ball.shot.hoopSign ?? (ball.pos.x >= 0 ? 1 : -1);
+    const rimX = sign * COURT.rimX;
+    if (Math.hypot(ball.pos.x - rimX, ball.pos.z) > 1.25) return false;
+    for (const p of this.allPlayers) {
+      if (p.team.id === ball.shot.shooter.team.id) continue;
+      if (p.jumpY < 0.45) continue;
+      const dx = p.pos.x - ball.pos.x;
+      const dz = p.pos.z - ball.pos.z;
+      const reach = 2.25 + p.jumpY * 0.8;
+      if (Math.hypot(dx, dz) < 0.82 && ball.pos.y < reach) {
+        ball.shot.scored = true;
+        ball.shot.goaltending = true;
+        this.ui?.toast('干扰球！', 'dunk', `${p.name} 在篮筐上方触碰球`);
+        this.announce(`干扰球！${ball.shot.shooter.name} 获得进球。`);
+        this.logEvent('goaltending', { player: p.name, shooter: ball.shot.shooter.name });
+        this.onShotScored(ball, ball.shot);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  checkChargeFoul() {
+    const handler = this.ball.owner;
+    if (!handler || this.state !== 'live' || handler.speed < 2.3) return false;
+    const attack = handler.team.attack;
+    if (handler.pos.x * attack < 0.6) return false;
+    for (const defender of this.allPlayers) {
+      if (defender.team === handler.team || !defender.chargeStance || defender.jumping) continue;
+      if (defender.speed > 1.35) continue;
+      const d = dist2D(defender.pos.x, defender.pos.z, handler.pos.x, handler.pos.z);
+      if (d < 0.82) {
+        this.callOffensiveFoul(handler, defender);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  callOffensiveFoul(handler, defender) {
+    if (this.state !== 'live') return;
+    defender.setChargeStance(false);
+    handler.stats.fouls++;
+    handler.team.fouls++;
+    this.stats.fouls++;
+    handler.action = null;
+    handler.hasBall = false;
+    const spot = { x: handler.pos.x, z: handler.pos.z };
+    this.turnover(handler.team.id, 'charge', spot, handler);
+    this.audio?.whistle();
+    this.ui?.toast('进攻犯规！', 'foul', `${handler.name} 带球撞人 · ${defender.name} 造犯规`);
+    this.announce(`${defender.name} 站稳了！${handler.name} 进攻犯规。`);
+    this.logEvent('offensiveFoul', { player: handler.name, defender: defender.name });
   }
 
   callScreen(teamId, handler) {
@@ -1431,10 +1562,12 @@ export class Game {
     let bd = 1e9;
     for (const p of this.allPlayers) {
       const d = dist2D(p.pos.x, p.pos.z, ball.pos.x, ball.pos.z);
-      const reach = 2.05 + p.jumpY * 0.85;
-      if (d < 0.82 && ball.pos.y < reach && ball.pos.y > 0.02) {
-        if (d < bd) {
-          bd = d;
+      const boxBonus = p.boxOut ? 0.24 : 0;
+      const reach = 2.05 + p.jumpY * 0.85 + (p.boxOut ? 0.12 : 0);
+      if (d < 0.82 + boxBonus && ball.pos.y < reach && ball.pos.y > 0.02) {
+        const priority = d - boxBonus;
+        if (priority < bd) {
+          bd = priority;
           best = p;
         }
       }
@@ -1571,6 +1704,7 @@ export class Game {
       assist: assistedBy?.name ?? null,
       ballY: +this.ball.pos.y.toFixed(2),
       rimY: COURT.rimHeight,
+      goaltending: !!shot.goaltending,
     });
     // High-light replay: dunks, threes, and buzzer beaters.
     const buzzer = !!(shot.buzzer || this.clock <= 1.2 || shot.clockAtRelease <= 0.2);
@@ -1773,6 +1907,7 @@ export class Game {
   setPossession(teamId, { shotClock = 24 } = {}) {
     this.inboundPassRequired = false;
     this.inbounder = null;
+    this.inboundCountdown = 0;
     const prev = this.possession;
     if (prev !== teamId) {
       this.ai?.resetAll?.();
@@ -1831,6 +1966,7 @@ export class Game {
     // shoot before the ball is released.
     this.inboundPassRequired = true;
     this.inbounder = pg;
+    this.inboundCountdown = 5;
     this.setControlled(teamId === 'home' ? pg : this.nearestHomeDefender(pg));
     this.audio?.whistle();
     const reasonText =
@@ -1891,6 +2027,9 @@ export class Game {
 
   inboundUpdate(dt) {
     this.inboundTimer -= dt;
+    if (this.inboundPassRequired) {
+      this.inboundCountdown = Math.max(0, this.inboundCountdown - dt);
+    }
     for (const p of this.allPlayers) {
       p.input.set(0, 0);
       p.sprint = false;
@@ -1951,7 +2090,11 @@ export class Game {
               ? '回场违例'
               : reason === 'out'
                 ? '球出界'
-                : '失误';
+                : reason === 'inbound5'
+                  ? '5 秒发球违例'
+                  : reason === 'charge'
+                    ? '带球撞人'
+                    : '失误';
     this.ui?.toast(reasonText, 'foul', `${this.teams[teamId].name} 球权转换`);
     this.logEvent('turnover', { team: teamId, reason });
     this.uiWarning = '';
@@ -2435,14 +2578,18 @@ export class Game {
       }
       return;
     }
+    if (this.quarter === 2) {
+      this.app.arena?.startHalftimeShow?.(14);
+      this.app.cameraRig?.setMode?.('show');
+    }
     this.ui?.showBreak({
-      kicker: this.quarter === 2 ? 'HALFTIME' : 'END OF QUARTER',
-      title: this.quarter === 2 ? '中场休息' : `第 ${this.quarter} 节结束`,
+      kicker: this.quarter === 2 ? 'HALFTIME SHOW' : 'END OF QUARTER',
+      title: this.quarter === 2 ? '中场表演' : `第 ${this.quarter} 节结束`,
       home: home.score,
       away: away.score,
       homeName: home.shortName,
       awayName: away.shortName,
-      extra: this.quarter === 2 ? '上半场结束' : `第 ${this.quarter + 1} 节即将开始`,
+      extra: this.quarter === 2 ? 'COURTSTORM 拉拉队 · 灯光秀 · 观众人浪' : `第 ${this.quarter + 1} 节即将开始`,
       nextLabel: '继续比赛',
     });
   }
@@ -2463,6 +2610,8 @@ export class Game {
     this.lastShot = null;
     this.lastShotTeam = null;
     this.ui?.hideBreak();
+    this.app.arena?.stopHalftimeShow?.();
+    this.app.cameraRig?.setMode?.(this.settings.camera === 'high' ? 'high' : 'third');
     const teamId = this.possessArrow;
     this.possessArrow = teamId === 'home' ? 'away' : 'home';
     const attack = this.teams[teamId].attack;
@@ -2488,6 +2637,7 @@ export class Game {
     this.audio?.cheer(1);
     this.app.arena?.setExcitement(1.2);
     this.app.arena?.triggerLightShow?.();
+    this.app.arena?.startConfetti?.(8);
     this.arenaMessage = 'FINAL';
     this.logEvent('gameOver', {
       home: this.teams.home.score,
@@ -2507,7 +2657,7 @@ export class Game {
       return;
     }
     if (this.inboundPassRequired && this.ball.owner === this.controlled) {
-      this.uiWarning = '发球 · 必须先传球';
+      this.uiWarning = `发球 · ${this.inboundCountdown.toFixed(1)}s 内传球`;
       return;
     }
     const paint = this.paintTimers.get(this.controlled) || 0;

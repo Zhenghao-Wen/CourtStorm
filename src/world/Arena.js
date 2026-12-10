@@ -38,6 +38,7 @@ export class Arena {
     this.buildCourtside();
     this.buildTrusses();
     this.buildWalls();
+    this.buildShow();
   }
 
   // ---------------------------------------------------------------------------
@@ -707,7 +708,8 @@ export class Arena {
     const defs = this.crowdDefs;
     for (let i = 0; i < defs.length; i++) {
       const d = defs[i];
-      const bob = Math.sin(this.time * (1.3 + (i % 5) * 0.08) + d.phase) * (0.008 + ex * 0.06);
+      const wave = this.halftimeTimer > 0 ? Math.sin(this.time * 3.1 - d.x * 0.5) * 0.075 : 0;
+      const bob = Math.sin(this.time * (1.3 + (i % 5) * 0.08) + d.phase) * (0.008 + ex * 0.06) + wave;
       const sway = Math.sin(this.time * 0.7 + d.phase) * (0.01 + ex * 0.03);
       dummy.position.set(d.x + sway, d.y + bob, d.z);
       dummy.rotation.set(0, d.face, 0);
@@ -720,6 +722,180 @@ export class Arena {
     }
     bodies.instanceMatrix.needsUpdate = true;
     heads.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Halftime show: a small procedural dance crew, confetti and wave.
+  buildShow() {
+    this.halftimeTimer = 0;
+    this.dancers = [];
+    this.dancersGroup = new THREE.Group();
+    this.dancersGroup.visible = false;
+    this.group.add(this.dancersGroup);
+
+    const skin = new THREE.MeshStandardMaterial({ color: 0xb97a52, roughness: 0.82 });
+    const hair = new THREE.MeshStandardMaterial({ color: 0x14100e, roughness: 0.9 });
+    const palette = [0xe5243b, 0xf6c453, 0x31d7e8, 0xf4f7ff];
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.Group();
+      g.position.set(-0.6 + i * 1.8, 0, 1.7);
+      const trim = new THREE.MeshStandardMaterial({
+        color: palette[i],
+        roughness: 0.55,
+        metalness: 0.12,
+        emissive: palette[i],
+        emissiveIntensity: 0.12,
+      });
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.36, 4, 10), trim);
+      body.position.y = 1.12;
+      body.castShadow = true;
+      g.add(body);
+      const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.34, 14), trim);
+      skirt.position.y = 0.82;
+      skirt.castShadow = true;
+      g.add(skirt);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), skin);
+      head.position.y = 1.6;
+      head.castShadow = true;
+      g.add(head);
+      const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.142, 12, 8, 0, Math.PI * 2, 0, 1.35), hair);
+      hairCap.position.y = 1.63;
+      g.add(hairCap);
+      const armL = new THREE.Group();
+      const armR = new THREE.Group();
+      for (const [arm, side] of [[armL, -1], [armR, 1]]) {
+        arm.position.set(side * 0.18, 1.38, 0);
+        const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.045, 0.3, 8), skin);
+        limb.position.y = -0.15;
+        limb.castShadow = true;
+        arm.add(limb);
+        const pom = new THREE.Mesh(
+          new THREE.SphereGeometry(0.085, 10, 8),
+          new THREE.MeshStandardMaterial({
+            color: palette[(i + 1) % palette.length],
+            roughness: 0.55,
+            emissive: palette[(i + 1) % palette.length],
+            emissiveIntensity: 0.25,
+          })
+        );
+        pom.position.y = -0.34;
+        arm.add(pom);
+        g.add(arm);
+      }
+      const legL = new THREE.Group();
+      const legR = new THREE.Group();
+      for (const [leg, side] of [[legL, -1], [legR, 1]]) {
+        leg.position.set(side * 0.085, 0.72, 0);
+        const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.42, 8), skin);
+        limb.position.y = -0.21;
+        limb.castShadow = true;
+        leg.add(limb);
+        g.add(leg);
+      }
+      g.userData = { armL, armR, legL, legR, phase: i * 1.7 };
+      this.dancers.push(g);
+      this.dancersGroup.add(g);
+    }
+
+    // Confetti is a point cloud with per-particle colors; cheap and legible
+    // even at mobile resolutions.
+    const count = 180;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    this.confettiParts = [];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.2,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.confettiPoints = new THREE.Points(geo, mat);
+    this.confettiPoints.visible = false;
+    this.confettiPoints.frustumCulled = false;
+    this.group.add(this.confettiPoints);
+    this.confettiPositions = positions;
+    this.confettiColors = colors;
+    this.confettiTimer = 0;
+    const confettiPalette = [0xe5243b, 0xf6c453, 0x31d7e8, 0xf4f7ff, 0xff7b2e];
+    for (let i = 0; i < count; i++) {
+      const c = new THREE.Color(confettiPalette[i % confettiPalette.length]);
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+      this.confettiParts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 });
+    }
+    this.confettiPoints.geometry.attributes.color.needsUpdate = true;
+  }
+
+  startConfetti(duration = 9) {
+    if (!this.confettiPoints) return;
+    this.confettiTimer = duration;
+    this.confettiPoints.visible = true;
+    for (let i = 0; i < this.confettiParts.length; i++) {
+      const part = this.confettiParts[i];
+      part.x = rand(this.rng, -18, 18);
+      part.y = rand(this.rng, 4.5, 10);
+      part.z = rand(this.rng, -13, 13);
+      part.vx = rand(this.rng, -0.35, 0.35);
+      part.vy = rand(this.rng, -2.6, -1.2);
+      part.vz = rand(this.rng, -0.35, 0.35);
+      this.confettiPositions[i * 3] = part.x;
+      this.confettiPositions[i * 3 + 1] = part.y;
+      this.confettiPositions[i * 3 + 2] = part.z;
+    }
+    this.confettiPoints.geometry.attributes.position.needsUpdate = true;
+  }
+
+  updateConfetti(dt) {
+    if (!this.confettiPoints || !this.confettiPoints.visible) return;
+    this.confettiTimer = Math.max(0, this.confettiTimer - dt);
+    for (let i = 0; i < this.confettiParts.length; i++) {
+      const part = this.confettiParts[i];
+      part.vy -= 2.8 * dt;
+      part.x += part.vx * dt + Math.sin(this.time * 2 + i) * 0.02;
+      part.y += part.vy * dt;
+      part.z += part.vz * dt;
+      if (part.y < 0.1) part.y = 0.1;
+      this.confettiPositions[i * 3] = part.x;
+      this.confettiPositions[i * 3 + 1] = part.y;
+      this.confettiPositions[i * 3 + 2] = part.z;
+    }
+    this.confettiPoints.geometry.attributes.position.needsUpdate = true;
+    if (this.confettiTimer <= 0) this.confettiPoints.visible = false;
+  }
+
+  startHalftimeShow(duration = 14) {
+    this.halftimeTimer = duration;
+    this.dancersGroup.visible = true;
+    this.startConfetti(duration);
+    this.setExcitement(1.25);
+    this.triggerLightShow();
+  }
+
+  stopHalftimeShow() {
+    this.halftimeTimer = 0;
+    if (this.dancersGroup) this.dancersGroup.visible = false;
+    if (this.confettiPoints) this.confettiPoints.visible = false;
+    this.confettiTimer = 0;
+  }
+
+  updateDancers(dt) {
+    for (const g of this.dancers) {
+      const { armL, armR, legL, legR, phase } = g.userData;
+      const t = this.time * 4.2 + phase;
+      g.position.y = Math.abs(Math.sin(t)) * 0.1;
+      g.rotation.y = Math.sin(t * 0.5) * 0.3;
+      armL.rotation.z = -0.7 - Math.sin(t) * 0.9;
+      armR.rotation.z = 0.7 + Math.sin(t + 0.6) * 0.9;
+      legL.rotation.x = Math.sin(t) * 0.3;
+      legR.rotation.x = -Math.sin(t) * 0.3;
+      g.rotation.z = Math.sin(t * 0.5) * 0.03;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -741,9 +917,15 @@ export class Arena {
     this.crowdTimer += dt;
     if (this.crowdTimer >= 0.05) {
       this.crowdTimer = 0;
-    this.lightShow = 0;
       this.updateCrowd();
     }
+
+    if (this.halftimeTimer > 0) {
+      this.halftimeTimer = Math.max(0, this.halftimeTimer - dt);
+      this.updateDancers(dt);
+      if (this.halftimeTimer <= 0) this.dancersGroup.visible = false;
+    }
+    this.updateConfetti(dt);
 
     // camera flashes in the crowd
     if (this.flashTime > 0) {

@@ -350,6 +350,9 @@ export class App {
       this.game?.replay?.skip?.();
     }
     if (key === 'quality') this.applyWorldSettings();
+    if (key === 'kitHome' || key === 'kitAway' || key === 'shoeTone') {
+      this.game?.applyKitSettings?.();
+    }
     if (key === 'music') this.audio.setMusicEnabled(value && this.settings.sound);
     this.ui.syncSettings();
   }
@@ -373,6 +376,7 @@ export class App {
   }
 
   createAttractGame() {
+    this.arena?.stopHalftimeShow?.();
     if (this.game) this.game.dispose();
     this.game = new Game(this, {
       settings: this.settings,
@@ -390,6 +394,7 @@ export class App {
   }
 
   startGame() {
+    this.arena?.stopHalftimeShow?.();
     if (this.game) this.game.dispose();
     this.audio.init();
     this.attract = false;

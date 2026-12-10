@@ -71,6 +71,7 @@ export class UI {
       touchShoot: document.querySelector('.touch-btn.shoot'),
       touchPass: document.querySelector('.touch-btn.pass'),
       touchSteal: document.querySelector('.touch-btn.steal'),
+      touchBlock: document.querySelector('.touch-btn.block'),
       pauseScore: $('pause-score'),
       pauseBoxscore: $('pause-boxscore'),
       breakKicker: $('break-kicker'),
@@ -93,6 +94,7 @@ export class UI {
     });
     $('btn-howto').addEventListener('click', () => this.togglePanel('panel-howto'));
     $('btn-about').addEventListener('click', () => this.togglePanel('panel-about'));
+    $('btn-appearance').addEventListener('click', () => this.togglePanel('panel-appearance'));
     for (const close of document.querySelectorAll('[data-close]')) {
       close.addEventListener('click', () => {
         $(close.dataset.close).classList.add('hidden');
@@ -106,7 +108,7 @@ export class UI {
           this.app.audio.uiClick();
           if (key === 'sound' || key === 'music' || key === 'replays') {
             this.app.setSetting(key, chip.dataset.value === 'on');
-          } else if (key === 'quarterMinutes') {
+          } else if (key === 'quarterMinutes' || key === 'kitHome' || key === 'kitAway' || key === 'shoeTone') {
             this.app.setSetting(key, Number(chip.dataset.value));
           } else {
             this.app.setSetting(key, chip.dataset.value);
@@ -258,6 +260,10 @@ export class UI {
 
   showBreak(info) {
     this.el.break.classList.remove('hidden');
+    const isHalftime = info.kicker === 'HALFTIME SHOW';
+    this.el.break.classList.toggle('halftime', isHalftime);
+    document.body.classList.add('break-active');
+    if (isHalftime) this.fadeHUD(true);
     this.el.breakKicker.textContent = info.kicker || 'END OF QUARTER';
     this.el.breakTitle.textContent = info.title || '第 1 节结束';
     this.el.breakScore.textContent = `${info.home} : ${info.away}`;
@@ -271,6 +277,9 @@ export class UI {
 
   hideBreak() {
     this.el.break.classList.add('hidden');
+    this.el.break.classList.remove('halftime');
+    document.body.classList.remove('break-active');
+    this.fadeHUD(false);
   }
 
   showEnd(summary) {
@@ -564,6 +573,7 @@ export class UI {
       if (this.el.touchShoot) this.el.touchShoot.textContent = defending ? '盖帽' : '投篮';
       if (this.el.touchPass) this.el.touchPass.textContent = defending ? '换防' : '传球';
       if (this.el.touchSteal) this.el.touchSteal.textContent = defending ? '抢断' : '技巧';
+      if (this.el.touchBlock) this.el.touchBlock.classList.toggle('hidden', !defending);
       if (this.el.minimapPos) this.el.minimapPos.textContent = defending ? 'DEFENSE' : 'OFFENSE';
     }
     this.drawMinimap(game);

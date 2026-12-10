@@ -122,6 +122,27 @@ export const TEAMS = {
   },
 };
 
+export const KIT_PRESETS = {
+  home: [
+    { key: 'classic', label: '经典红金', jersey: 0xc8102e, shorts: 0xb00e28, trim: 0xf6c453 },
+    { key: 'blackgold', label: '黑金', jersey: 0x141a24, shorts: 0x0b111a, trim: 0xf6c453 },
+    { key: 'navyred', label: '深蓝红', jersey: 0x14284a, shorts: 0x0b1a32, trim: 0xe5243b },
+    { key: 'forest', label: '墨绿金', jersey: 0x122a23, shorts: 0x0a1c17, trim: 0xf6c453 },
+  ],
+  away: [
+    { key: 'cyan', label: '青黑', jersey: 0x0c1e33, shorts: 0x0a182a, trim: 0x31d7e8 },
+    { key: 'purple', label: '紫青', jersey: 0x2b1746, shorts: 0x1a0f2c, trim: 0x31d7e8 },
+    { key: 'blackorange', label: '黑橙', jersey: 0x14171e, shorts: 0x0b0e13, trim: 0xff5a3c },
+    { key: 'teal', label: '墨绿青', jersey: 0x0e2a2b, shorts: 0x081b1c, trim: 0x31d7e8 },
+  ],
+};
+
+export const SHOE_TONES = [
+  { key: 'white', label: '白色', color: 0xf0f2f6 },
+  { key: 'black', label: '黑色', color: 0x161a22 },
+  { key: 'volt', label: '荧光绿', color: 0xb8ff3a },
+];
+
 export const ROLES = [
   { key: 'PG', label: '控卫', short: 'PG' },
   { key: 'SG', label: '分卫', short: 'SG' },
@@ -376,6 +397,9 @@ export const SETTINGS_DEFAULT = {
   slowMo: true,
   replays: true,
   showHints: true,
+  kitHome: 0,
+  kitAway: 0,
+  shoeTone: 0,
 };
 
 export const SAVE_KEY = 'courtstorm.settings.v1';

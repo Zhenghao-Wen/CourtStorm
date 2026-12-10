@@ -34,6 +34,7 @@ export class CameraRig {
     this.transition = 0;
     if (mode === 'third') this.thirdSnap = true;
     if (mode === 'replay') this.replaySnap = true;
+    if (mode === 'show') this.showAngle = -0.8;
   }
 
   setReplay(clip) {
@@ -70,6 +71,13 @@ export class CameraRig {
       desiredLook.set(0, 1.2, 0);
       cam.position.lerp(desiredPos, 1 - Math.exp(-1.8 * dt));
       this.look.lerp(desiredLook, 1 - Math.exp(-2.5 * dt));
+      cam.lookAt(this.look);
+      return;
+    }
+
+    if (this.mode === 'show' && game) {
+      this.updateShow(dt);
+      this.applyShake(dt);
       cam.lookAt(this.look);
       return;
     }
@@ -230,6 +238,18 @@ export class CameraRig {
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
+    }
+  }
+
+  updateShow(dt) {
+    this.showAngle += dt * 0.16;
+    const a = this.showAngle;
+    const radius = 9.6;
+    this.camera.position.set(Math.sin(a) * radius, 4.6, Math.cos(a) * radius);
+    this.look.set(0, 1.25, 0);
+    if (Math.abs(this.camera.fov - 52) > 0.01) {
+      this.camera.fov = 52;
+      this.camera.updateProjectionMatrix();
     }
   }
 

@@ -82,7 +82,8 @@
             <span><b>E</b> 传球</span>
             <span><b>Q</b> 抢断</span>
             <span><b>Shift</b> 冲刺</span>
-            <span><b>V</b> 技巧</span>
+            <span><b>F</b> 干扰/卡位</span>
+            <span><b>V</b> 技巧/造犯</span>
             <span><b>Tab</b> 换防</span>
           </div>
         </div>
@@ -112,6 +113,7 @@
           <button class="touch-btn pass" data-action="pass">传球</button>
           <button class="touch-btn steal" data-action="steal">抢断</button>
           <button class="touch-btn sprint" data-action="sprint">冲刺</button>
+          <button class="touch-btn block" data-action="block">干扰</button>
           <button class="touch-btn shoot" data-action="shoot">投篮</button>
         </div>
       </div>
@@ -122,6 +124,7 @@
         <div class="menu-topbar">
           <div class="brand-mini"><span class="bolt">⚡</span> COURTSTORM</div>
           <div class="menu-top-actions">
+            <button class="ghost-btn" id="btn-appearance">外观定制</button>
             <button class="ghost-btn" id="btn-howto">操作说明</button>
             <button class="ghost-btn" id="btn-about">开源协议</button>
           </div>
@@ -242,6 +245,8 @@
               <div><b>W A S D</b><span>按画面方向摇杆式运球移动，急转变向会自动做 crossover</span></div>
               <div><b>Shift</b><span>冲刺，消耗体力</span></div>
               <div><b>空格</b><span>按住蓄力，在绿色区域松开投篮；防守时起跳盖帽</span></div>
+              <div><b>F / 干扰按钮</b><span>防守时举手干扰投篮；球出手后继续按住可卡位抢篮板</span></div>
+              <div><b>V / 技巧按钮</b><span>进攻时做欧洲步/后撤步；防守时站定造进攻犯规</span></div>
               <div><b>E</b><span>传球，方向键选择接球人，无方向时传给最佳空位</span></div>
               <div><b>Q</b><span>防守时伸手抢断；进攻时呼叫挡拆</span></div>
               <div><b>Tab</b><span>切换防守球员</span></div>
@@ -249,7 +254,7 @@
               <div><b>C</b><span>切换第三人称跟随 / 高空俯视</span></div>
               <div><b>Esc</b><span>暂停 / 继续</span></div>
               <div><b>M</b><span>静音</span></div>
-              <div><b>V / 技巧按钮</b><span>进攻时：靠近篮筐做欧洲步，远离篮筐做后撤步；轻点投篮键可假投</span></div>
+              <div><b>假投 / 空接</b><span>轻点投篮可假投；篮下完全空位的切入队友有几率触发空接</span></div>
               <div><b>空中接力</b><span>篮下出现完全空位的切入队友时，传球有几率触发空接扣篮（有冷却）</span></div>
               <div><b>操作方式</b><span>菜单可切换 自动识别 / 触屏摇杆按钮 / 键盘，触屏模式同时支持鼠标拖动</span></div>
             </div>
@@ -259,6 +264,47 @@
               <p>· 投篮条越接近绿色中心，命中率越高。被贴防、移动中出手会显著降低命中率。</p>
             </div>
             <button class="close-btn" data-close="panel-howto">知道了</button>
+          </div>
+        </div>
+
+        <!-- Appearance overlay -->
+        <div id="panel-appearance" class="menu-panel hidden">
+          <div class="panel-inner glass appearance-panel">
+            <h2>外观定制</h2>
+            <p class="appearance-sub">选择球衣配色和球鞋风格，开始比赛时生效，设置会自动保存。</p>
+            <div class="appearance-grid">
+              <div class="appearance-row">
+                <b>主队球衣</b>
+                <div class="chips" data-setting="kitHome">
+                  <button class="chip active" data-value="0">经典红金</button>
+                  <button class="chip" data-value="1">黑金</button>
+                  <button class="chip" data-value="2">深蓝红</button>
+                  <button class="chip" data-value="3">墨绿金</button>
+                </div>
+              </div>
+              <div class="appearance-row">
+                <b>客队球衣</b>
+                <div class="chips" data-setting="kitAway">
+                  <button class="chip active" data-value="0">青黑</button>
+                  <button class="chip" data-value="1">紫青</button>
+                  <button class="chip" data-value="2">黑橙</button>
+                  <button class="chip" data-value="3">墨绿青</button>
+                </div>
+              </div>
+              <div class="appearance-row">
+                <b>球鞋风格</b>
+                <div class="chips" data-setting="shoeTone">
+                  <button class="chip active" data-value="0">白色</button>
+                  <button class="chip" data-value="1">黑色</button>
+                  <button class="chip" data-value="2">荧光绿</button>
+                </div>
+              </div>
+            </div>
+            <div class="appearance-preview">
+              <span class="swatch swatch-home"></span><span>上海风暴</span>
+              <span class="swatch swatch-away"></span><span>洛杉矶烈焰</span>
+            </div>
+            <button class="close-btn" data-close="panel-appearance">完成</button>
           </div>
         </div>
 

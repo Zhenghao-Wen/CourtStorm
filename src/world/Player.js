@@ -54,6 +54,10 @@ export class Player {
     this.teamHasBall = false;
     this.aiSpeedScale = 1;
     this.charging = false;
+    this.contest = false;
+    this.boxOut = false;
+    this.chargeStance = false;
+    this.chargeTimer = 0;
     this.state = 'idle';
     this.action = null;
     this.hasBall = false;
@@ -681,11 +685,42 @@ export class Player {
     this.state = 'foul';
   }
 
+  setKit(kit, shoeColor) {
+    if (!kit) return;
+    this.mats.jersey.color.setHex(kit.jersey);
+    this.mats.shorts.color.setHex(kit.shorts);
+    this.mats.trim.color.setHex(kit.trim);
+    if (shoeColor != null) this.mats.shoe.color.setHex(shoeColor);
+  }
+
+  setContest(value) {
+    this.contest = !!value && !this.charging;
+    if (this.contest) this.boxOut = false;
+  }
+
+  setBoxOut(value) {
+    this.boxOut = !!value && !this.charging;
+    if (this.boxOut) this.contest = false;
+  }
+
+  setChargeStance(value) {
+    this.chargeStance = !!value;
+    if (this.chargeStance) {
+      this.contest = false;
+      this.boxOut = false;
+      this.chargeTimer = 1.4;
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Update
   // -------------------------------------------------------------------------
   update(dt, game) {
     this.time += dt;
+    if (this.chargeTimer > 0) {
+      this.chargeTimer = Math.max(0, this.chargeTimer - dt);
+      if (this.chargeTimer <= 0) this.chargeStance = false;
+    }
     this.updateAction(dt, game);
     this.updateMovement(dt, game);
     this.updateDribble(dt, game);
@@ -777,6 +812,9 @@ export class Player {
     if (game?.state === 'freeThrow') maxSpeed = 0;
     if (locked) maxSpeed = 0;
     if (this.jumpY > 0) maxSpeed *= 0.5;
+    if (this.chargeStance) maxSpeed = 0;
+    else if (this.contest) maxSpeed *= 0.78;
+    else if (this.boxOut) maxSpeed *= 0.72;
 
     const desiredX = ix * maxSpeed * inputMag;
     const desiredZ = iz * maxSpeed * inputMag;
@@ -1025,6 +1063,59 @@ export class Player {
       // wide lateral steps while shuffling
       t.thighR.y = 0.15 * Math.sin(phase) * loco;
       t.thighL.y = -0.15 * Math.sin(phase) * loco;
+    }
+
+    // Defensive reads -----------------------------------------------------
+    if (this.contest && !this.jumping) {
+      bodyY -= 0.055;
+      t.kneeR.x = 0.62;
+      t.kneeL.x = 0.62;
+      t.thighR.x = -0.24;
+      t.thighL.x = -0.24;
+      t.torso.x = 0.13;
+      t.spine.x += 0.04;
+      t.shoulderR.x = -2.55;
+      t.shoulderL.x = -2.55;
+      t.shoulderR.z = 0.2;
+      t.shoulderL.z = -0.2;
+      t.elbowR.x = -0.25;
+      t.elbowL.x = -0.25;
+      t.wristR.x = -0.25;
+      t.wristL.x = -0.25;
+      t.head.x = -0.08;
+    } else if (this.boxOut) {
+      bodyY -= 0.14;
+      t.thighR.x = -0.34;
+      t.thighL.x = -0.34;
+      t.thighR.z = 0.34;
+      t.thighL.z = -0.34;
+      t.kneeR.x = 0.56;
+      t.kneeL.x = 0.56;
+      t.torso.x = 0.22;
+      t.torso.z = 0.05;
+      t.spine.x += 0.08;
+      t.shoulderR.x = -0.15;
+      t.shoulderL.x = -0.15;
+      t.shoulderR.z = 1.05;
+      t.shoulderL.z = -1.05;
+      t.elbowR.x = -0.55;
+      t.elbowL.x = -0.55;
+      t.head.x = 0.02;
+    } else if (this.chargeStance) {
+      bodyY -= 0.06;
+      t.torso.x = -0.14;
+      t.spine.x -= 0.07;
+      t.thighR.x = -0.12;
+      t.thighL.x = 0.08;
+      t.kneeR.x = 0.38;
+      t.kneeL.x = 0.42;
+      t.shoulderR.x = -1.2;
+      t.shoulderL.x = -1.2;
+      t.shoulderR.z = 0.5;
+      t.shoulderL.z = -0.5;
+      t.elbowR.x = -1.5;
+      t.elbowL.x = -1.5;
+      t.head.x = 0.04;
     }
 
     // Dribble stance ------------------------------------------------------

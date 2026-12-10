@@ -692,12 +692,16 @@ export class AI {
       if (
         handler.action?.type === 'shoot' &&
         !handler.action.released &&
-        ai.jumpCd <= 0 &&
-        dOnBall < 1.9 &&
-        chance(g.rng, 0.6)
+        dOnBall < 2.6 &&
+        !p.jumping
       ) {
-        g.requestJump(p);
-        ai.jumpCd = 1.8;
+        p.setContest(true);
+        if (ai.jumpCd <= 0 && dOnBall < 1.9 && chance(g.rng, 0.6)) {
+          g.requestJump(p);
+          ai.jumpCd = 1.8;
+        }
+      } else if (handler.action?.type !== 'pumpfake' && !p.jumping) {
+        p.setContest(false);
       }
 
       // poke at the ball

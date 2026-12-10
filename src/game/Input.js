@@ -223,7 +223,7 @@ export class Input {
         gx = axisX;
         gz = axisY;
       }
-      const padMap = { 0: 'shoot', 1: 'pass', 2: 'steal', 3: 'switch', 9: 'pause' };
+      const padMap = { 0: 'shoot', 1: 'pass', 2: 'steal', 3: 'switch', 6: 'block', 9: 'pause' };
       if (!this._padButtons) this._padButtons = [];
       for (const [idx, action] of Object.entries(padMap)) {
         const nowDown = !!pad.buttons[idx]?.pressed;

@@ -86,6 +86,41 @@ async function main() {
   await page.click('[data-close="panel-howto"]');
   assert.ok(!(await page.isVisible('#panel-howto')));
 
+  // Appearance presets preview on the attract game and save.
+  await page.click('#btn-appearance');
+  assert.ok(await page.isVisible('#panel-appearance'));
+  await page.evaluate(() => {
+    document.querySelector('[data-setting="kitHome"] [data-value="1"]').click();
+    document.querySelector('[data-setting="shoeTone"] [data-value="2"]').click();
+  });
+  const appearance = await page.evaluate(() => ({
+    kitHome: window.__CS__.app.settings.kitHome,
+    shoeTone: window.__CS__.app.settings.shoeTone,
+    jersey: window.__CS__.app.game.teams.home.players[0].mats.jersey.color.getHexString(),
+    shoe: window.__CS__.app.game.teams.home.players[0].mats.shoe.color.getHexString(),
+  }));
+  assert.equal(appearance.kitHome, 1);
+  assert.equal(appearance.shoeTone, 2);
+  assert.equal(appearance.jersey, '141a24');
+  assert.equal(appearance.shoe, 'b8ff3a');
+  await page.evaluate(() => {
+    document.querySelector('[data-setting="kitHome"] [data-value="0"]').click();
+    document.querySelector('[data-setting="shoeTone"] [data-value="0"]').click();
+  });
+  await page.click('[data-close="panel-appearance"]');
+
+  const halftime = await page.evaluate(() => {
+    const arena = window.__CS__.app.arena;
+    arena.startHalftimeShow(2);
+    return {
+      dancers: arena.dancersGroup.visible,
+      confetti: arena.confettiPoints.visible,
+      count: arena.dancers.length,
+    };
+  });
+  assert.ok(halftime.dancers && halftime.confetti && halftime.count === 4);
+  await page.evaluate(() => window.__CS__.app.arena.stopHalftimeShow());
+
   // Input mode is selectable before tip-off.
   const inputModes = await page.evaluate(() => {
     const out = {};
@@ -407,6 +442,76 @@ async function main() {
   assert.equal(inbound.credited, 1, 'turnover should be credited to a player');
   assert.ok(inbound.teamTO >= 1, 'team turnover should be recorded');
 
+  // ---- defensive controls & 5-second inbound rule -------------------------
+  const defense = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    cs.setHomeBall(6.0, 0);
+    cs.advance(0.25);
+    const shooter = g.controlled;
+    g.teams.away.players.forEach((p, i) => p.setPosition(-11 + i * 1.5, 6));
+    const defender = g.teams.away.players[0];
+    defender.setPosition(7.1, 0.3);
+    defender.setContest(false);
+    const clean = g.evaluateShot(shooter, { releaseQuality: 0.9, kind: 'jumper' }).quality;
+    defender.setContest(true);
+    const contested = g.evaluateShot(shooter, { releaseQuality: 0.9, kind: 'jumper' }).quality;
+    const box = g.teams.home.players[3];
+    box.setBoxOut(true);
+    const boxOut = box.boxOut;
+
+    g.state = 'live';
+    shooter.setPosition(5.0, 0);
+    shooter.speed = 4;
+    shooter.vel.set(4, 0, 0);
+    defender.setPosition(5.7, 0);
+    defender.speed = 0;
+    defender.setChargeStance(true);
+    const beforeTO = shooter.stats.turnovers;
+    const beforeTeamTO = g.teams.home.turnovers;
+    const charged = g.checkChargeFoul();
+    const afterTO = shooter.stats.turnovers;
+    const afterTeamTO = g.teams.home.turnovers;
+
+    const oldAI = g.ai.update;
+    g.ai.update = () => {};
+    g.state = 'live';
+    g.clock = 100;
+    g.quarter = 1;
+    g.app.input.pressed.clear();
+    g.app.input.released.clear();
+    g.app.input.down.clear();
+    g.startInbound('home', { x: 0, z: 0 }, 'out');
+    cs.advance(6.2);
+    const five = {
+      state: g.state,
+      pending: g.pendingInbound?.teamId ?? null,
+      possession: g.possession,
+      flag: g.inboundPassRequired,
+      countdown: g.inboundCountdown,
+    };
+    g.ai.update = oldAI;
+    return {
+      clean: +clean.toFixed(2),
+      contested: +contested.toFixed(2),
+      boxOut,
+      charged,
+      turnoverDelta: afterTO - beforeTO,
+      teamDelta: afterTeamTO - beforeTeamTO,
+      five,
+    };
+  });
+  assert.ok(defense.contested < defense.clean, 'hands-up contest should lower shot quality');
+  assert.ok(defense.boxOut, 'box-out stance should be active');
+  assert.ok(defense.charged, 'a set defender should draw a charge');
+  assert.equal(defense.turnoverDelta, 1, 'charge should be a player turnover');
+  assert.equal(defense.teamDelta, 1, 'charge should be a team turnover');
+  assert.equal(
+    defense.five.possession,
+    'away',
+    '5-second inbound should turn the ball over to the defense'
+  );
+
   // ---- free throws ---------------------------------------------------------
   const ft = await page.evaluate(() => {
     const cs = window.__CS__;
@@ -543,7 +648,7 @@ async function main() {
       badShots: shots
         .filter((e) => e.dist > 9.5 && e.clock > 2.4)
         .map((e) => ({ dist: e.dist, clock: e.clock, player: e.player })),
-      earlyScores: scores.filter((e) => e.ballY > 3.0),
+      earlyScores: scores.filter((e) => e.ballY > 3.0 && !e.goaltending),
     };
   });
   assert.ok(ai.shots >= 2, `AI should generate multiple shots, got ${ai.shots}`);
@@ -572,7 +677,7 @@ async function main() {
   });
   assert.ok(mobileInfo.touchVisible);
   assert.ok(mobileInfo.joystick[2] > 60);
-  assert.ok(mobileInfo.buttons.length === 4);
+  assert.ok(mobileInfo.buttons.length === 5);
   await mobile.screenshot({ path: path.join(OUT, 'e2e-mobile.png') });
   await mobile.close();
 
@@ -580,7 +685,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass rule, net-synced scoring, AI shot-range guard, free throws, quarter break, box score, mobile touch.');
+  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, mobile touch.');
 }
 
 try {
