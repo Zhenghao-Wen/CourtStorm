@@ -156,6 +156,7 @@ async function main() {
   assert.ok(pauseState.overlay && pauseState.paused);
   assert.equal(pauseState.statRows, 12, 'pause screen should list both rosters plus team rows');
   assert.ok(pauseState.headers.includes('+/-'), 'pause stats should include plus/minus');
+  assert.ok(pauseState.headers.includes('TO'), 'pause stats should include turnovers');
   await page.evaluate(() => {
     window.__CS__.app.togglePause(false);
     window.__CS__.app.paused = true;
@@ -373,6 +374,39 @@ async function main() {
     `pass should reach a player (events: ${pass.events.join(',')}, owner: ${pass.owner})`
   );
 
+  // ---- inbound pass rule + turnover stat ----------------------------------
+  const inbound = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    g.startInbound('home', { x: 0, z: 0 }, 'out');
+    cs.advance(1.8);
+    const live = g.state === 'live';
+    const before = g.stats.shots;
+    const shotBlocked = g.userShoot(1.0) === false && g.stats.shots === before;
+    const required = g.inboundPassRequired;
+    const receiver = g.teams.home.players[1];
+    g.requestPass(g.controlled, receiver);
+    cs.advance(0.8);
+    const clearedAfterPass = g.inboundPassRequired === false;
+    const victim = g.teams.home.players[2];
+    const beforeTO = victim.stats.turnovers;
+    g.state = 'live';
+    g.turnover('home', 'shotclock', { x: 0, z: 0 }, victim);
+    return {
+      live,
+      shotBlocked,
+      required,
+      clearedAfterPass,
+      credited: victim.stats.turnovers - beforeTO,
+      teamTO: g.teams.home.turnovers,
+    };
+  });
+  assert.ok(inbound.live, 'inbound should resolve to live play');
+  assert.ok(inbound.required && inbound.shotBlocked, 'inbounder must pass before shooting');
+  assert.ok(inbound.clearedAfterPass, 'passing in should clear the inbound restriction');
+  assert.equal(inbound.credited, 1, 'turnover should be credited to a player');
+  assert.ok(inbound.teamTO >= 1, 'team turnover should be recorded');
+
   // ---- free throws ---------------------------------------------------------
   const ft = await page.evaluate(() => {
     const cs = window.__CS__;
@@ -500,9 +534,21 @@ async function main() {
     const g = cs.game;
     cs.autoplay(true);
     cs.advance(32);
-    return { shots: g.stats.shots, state: g.state, quarter: g.quarter };
+    const shots = g.eventLog.filter((e) => e.type === 'shotAttempt');
+    const scores = g.eventLog.filter((e) => e.type === 'score');
+    return {
+      shots: g.stats.shots,
+      state: g.state,
+      quarter: g.quarter,
+      badShots: shots
+        .filter((e) => e.dist > 9.5 && e.clock > 2.4)
+        .map((e) => ({ dist: e.dist, clock: e.clock, player: e.player })),
+      earlyScores: scores.filter((e) => e.ballY > 3.0),
+    };
   });
   assert.ok(ai.shots >= 2, `AI should generate multiple shots, got ${ai.shots}`);
+  assert.equal(ai.badShots.length, 0, `AI should not shoot from logo range: ${JSON.stringify(ai.badShots)}`);
+  assert.equal(ai.earlyScores.length, 0, 'scoreboard should update only after the ball is below the rim');
   await page.close();
 
   // ---- mobile / touch ------------------------------------------------------
@@ -534,7 +580,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with +/-, AI shot-range guard, free throws, quarter break, box score, mobile touch.');
+  console.log('E2E PASS — menu, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass rule, net-synced scoring, AI shot-range guard, free throws, quarter break, box score, mobile touch.');
 }
 
 try {

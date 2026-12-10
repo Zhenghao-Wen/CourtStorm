@@ -359,6 +359,23 @@ export class AI {
     const attack = attackOf(team);
     const hoop = this.hoopFor(team);
     const dist = dist2D(p.pos.x, p.pos.z, hoop.x, 0);
+
+    // Inbounder: get the ball in before running any offense. Never shoot from
+    // the inbound spot; look for an open teammate and make the pass.
+    if (g.inboundPassRequired && g.inbounder === p) {
+      if (!p.action && ai.passCd <= 0) {
+        const target = g.findBestPassTarget(p);
+        if (target) {
+          g.requestPass(p, target);
+          ai.passCd = 1.2;
+          ai.think = 0.5;
+          return;
+        }
+      }
+      p.input.set(0, 0);
+      p.sprint = false;
+      return;
+    }
     const defender = this.nearestOpponent(p);
     const defDist = defender ? dist2D(p.pos.x, p.pos.z, defender.pos.x, defender.pos.z) : 99;
     const diff = g.difficulty;

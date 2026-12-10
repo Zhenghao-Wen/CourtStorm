@@ -86,6 +86,7 @@ export class Player {
       steals: 0,
       blocks: 0,
       fouls: 0,
+      turnovers: 0,
       plusMinus: 0,
       fgm: 0,
       fga: 0,
@@ -273,9 +274,12 @@ export class Player {
     neck.position.y = 0.57;
     neck.castShadow = true;
     this.torso.add(neck);
+    this.neck = new THREE.Group();
+    this.neck.position.y = 0.57;
+    this.torso.add(this.neck);
     this.headGroup = new THREE.Group();
-    this.headGroup.position.y = 0.68;
-    this.torso.add(this.headGroup);
+    this.headGroup.position.y = 0.11;
+    this.neck.add(this.headGroup);
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 16), this.mats.skin);
     head.scale.set(0.9, 1.03, 0.92);
@@ -462,7 +466,10 @@ export class Player {
       spine: this.spine,
       torso: this.torso,
       hips: this.hips,
+      neck: this.neck,
       head: this.headGroup,
+      wristR: this.armR.hand,
+      wristL: this.armL.hand,
       shoulderR: this.armR.shoulder,
       elbowR: this.armR.elbow,
       shoulderL: this.armL.shoulder,
@@ -942,6 +949,10 @@ export class Player {
     bodyY += Math.abs(Math.sin(phase * 2 + gait)) * 0.04 * loco;
     t.head.y -= swing * 0.035 * loco;
     t.head.x += Math.sin(phase * 2 + gait) * 0.012 * loco;
+    t.neck.x += 0.018 + speed * 0.002;
+    t.neck.y += swing * 0.018 * loco;
+    t.wristR.x += 0.02 + Math.max(0, swingB) * 0.08 * loco;
+    t.wristL.x += 0.02 + Math.max(0, swing) * 0.08 * loco;
 
     // Idle breathing / weight shift keeps the characters alive while standing.
     const isIdle = speed < 0.35 && !action;
@@ -963,6 +974,10 @@ export class Player {
       t.kneeL.x += 0.02 + Math.max(0, -sway) * 0.03;
       t.head.y = Math.sin(this.time * 0.55 + this.number) * 0.16;
       t.head.z = -sway * 0.025;
+      t.neck.y += t.head.y * 0.25;
+      t.neck.z -= sway * 0.012;
+      t.wristR.x += sway * 0.015;
+      t.wristL.x -= sway * 0.015;
     }
 
     // Heads follow the ball / basket instead of staying locked to the chest.
@@ -1004,6 +1019,9 @@ export class Player {
       t.shoulderL.z -= hand;
       t.elbowR.x -= Math.max(0, hand) * 0.35;
       t.elbowL.x -= Math.max(0, -hand) * 0.35;
+      t.neck.x += 0.03;
+      t.wristR.x -= 0.22 + Math.max(0, hand) * 0.25;
+      t.wristL.x -= 0.22 + Math.max(0, -hand) * 0.25;
       // wide lateral steps while shuffling
       t.thighR.y = 0.15 * Math.sin(phase) * loco;
       t.thighL.y = -0.15 * Math.sin(phase) * loco;
@@ -1053,6 +1071,12 @@ export class Player {
       t.spine.z += this.turnLean * 0.16;
       t.head.x = 0.05;
       t.head.z = Math.sin(this.time * 1.8 + this.number) * 0.025;
+      t.neck.y += (side > 0 ? t.head.y : -t.head.y) * 0.2;
+      const bounceWrist = Math.sin(this.dribblePhase) * 0.18;
+      if (side > 0) t.wristR.x += -0.18 + bounceWrist;
+      else t.wristL.x += -0.18 + bounceWrist;
+      t.wristR.z += side > 0 ? 0.06 : 0;
+      t.wristL.z -= side < 0 ? 0.06 : 0;
     }
 
     // Actions -------------------------------------------------------------
@@ -1117,6 +1141,9 @@ export class Player {
         t.torso.x = lerp(0.12, -0.02, ease);
         t.spine.x += lerp(0.08, -0.035, ease);
         t.spine.y += 0.07 * Math.sin(rp * Math.PI);
+        t.neck.x += 0.08 * (1 - ease);
+        t.wristR.x += -0.18 - 0.55 * ease;
+        t.wristL.x += -0.18 - 0.55 * ease;
         t.head.x = -0.12 * ease;
         if (after > 0) {
           // follow through / wrist snap / hanging legs
@@ -1126,6 +1153,8 @@ export class Player {
           t.shoulderL.z = -0.1;
           t.elbowR.x = -0.08 - Math.sin(after * Math.PI) * 0.12;
           t.elbowL.x = -0.08 - Math.sin(after * Math.PI) * 0.12;
+          t.wristR.x = -0.8 - Math.sin(after * Math.PI) * 0.24;
+          t.wristL.x = -0.8 - Math.sin(after * Math.PI) * 0.24;
           t.ankleR.x = 0.25 * Math.sin(after * Math.PI);
           t.ankleL.x = 0.25 * Math.sin(after * Math.PI);
         }
@@ -1173,6 +1202,9 @@ export class Player {
         t.shoulderL.z = -0.2;
         t.torso.x = 0.16 + push * 0.12;
         t.torso.y = after ? 0.12 : -0.1;
+        t.neck.y += 0.1 * push;
+        t.wristR.x = -0.2 - push * 0.7;
+        t.wristL.x = -0.2 - push * 0.7;
         t.thighR.x = -0.15;
         t.thighL.x = 0.05;
       } else if (action.type === 'steal') {
@@ -1188,11 +1220,16 @@ export class Player {
         t.elbowL.x = -0.8;
         t.torso.y = -swipe * 0.3;
         t.torso.x = 0.18;
+        t.neck.y -= swipe * 0.12;
+        t.wristR.x -= swipe * 0.3;
         bodyY -= 0.06;
         t.kneeR.x = 0.55;
         t.kneeL.x = 0.45;
       } else if (action.type === 'jump') {
         t.spine.x += 0.05;
+        t.neck.x += 0.04;
+        t.wristR.x -= 0.25;
+        t.wristL.x -= 0.25;
         t.shoulderR.x = -2.85;
         t.shoulderL.x = -2.85;
         t.shoulderR.z = 0.18;

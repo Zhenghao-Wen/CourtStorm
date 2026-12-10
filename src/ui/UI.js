@@ -221,7 +221,7 @@ export class UI {
     const rows = [];
     for (const id of ['home', 'away']) {
       const team = game.teams[id];
-      rows.push(`<tr class="pause-team-row ${id}-row"><td colspan="8">${team.abbr} · ${team.name} · ${team.score} 分</td></tr>`);
+      rows.push(`<tr class="pause-team-row ${id}-row"><td colspan="9">${team.abbr} · ${team.name} · ${team.score} 分</td></tr>`);
       for (const p of team.players) {
         const pm = p.stats.plusMinus || 0;
         const pmClass = pm > 0 ? 'pm-pos' : pm < 0 ? 'pm-neg' : 'pm-zero';
@@ -234,6 +234,7 @@ export class UI {
             <td>${p.stats.assists}</td>
             <td>${p.stats.steals}</td>
             <td>${p.stats.blocks}</td>
+            <td>${p.stats.turnovers}</td>
             <td>${p.stats.fgm}-${p.stats.fga}</td>
             <td class="${pmClass}">${pmText}</td>
           </tr>
@@ -243,7 +244,7 @@ export class UI {
     this.el.pauseBoxscore.innerHTML = `
       <thead>
         <tr>
-          <th style="text-align:left">球员</th><th>分</th><th>板</th><th>助</th><th>断</th><th>帽</th><th>FG</th><th>+/-</th>
+          <th style="text-align:left">球员</th><th>分</th><th>板</th><th>助</th><th>断</th><th>帽</th><th>TO</th><th>FG</th><th>+/-</th>
         </tr>
       </thead>
       <tbody>${rows.join('')}</tbody>
@@ -305,6 +306,7 @@ export class UI {
             <td>${p.assists}</td>
             <td>${p.steals}</td>
             <td>${p.blocks}</td>
+            <td>${p.turnovers}</td>
             <td>${p.fgm}-${p.fga}</td>
             <td>${p.tpm}-${p.tpa}</td>
             <td>${p.ftm}-${p.fta}</td>
@@ -322,6 +324,7 @@ export class UI {
           <td>${team.assists}</td>
           <td>${team.steals}</td>
           <td>${team.blocks}</td>
+          <td>${team.turnovers}</td>
           <td>${team.fgm}-${team.fga}</td>
           <td>${team.tpm}-${team.tpa}</td>
           <td>${team.ftm}-${team.fta}</td>
@@ -332,7 +335,7 @@ export class UI {
     this.el.boxscore.innerHTML = `
       <thead>
         <tr>
-          <th style="text-align:left">球员</th><th>分</th><th>板</th><th>助</th><th>断</th><th>帽</th>
+          <th style="text-align:left">球员</th><th>分</th><th>板</th><th>助</th><th>断</th><th>帽</th><th>TO</th>
           <th>FG</th><th>3PT</th><th>FT</th><th>+/-</th>
         </tr>
       </thead>

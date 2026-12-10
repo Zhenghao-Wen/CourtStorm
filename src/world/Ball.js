@@ -303,12 +303,19 @@ export class Ball {
     if (this.state === 'shot') {
       const shot = this.shot;
       shot.elapsed += dt;
-      // live scoring detection happens in handleCollisions (uses prevY)
-      if (!this.outFlag && this.pos.y < 0.4 && this.pos.y > 0.1 && Math.abs(this.pos.y - this.radius) < 0.5) {
-        // eventually the shot becomes a live loose ball after bouncing
-      }
-      if (this.pos.y < 0.9 || (shot.rimHit && shot.elapsed > 0.35)) {
-        // once it has come down off the rim, treat as a rebound in progress
+      // A rimmed shot gets a short roll window so a ball that clips the rim
+      // and drops through can still be counted correctly.
+      if (
+        shot.rimHit &&
+        !shot.scored &&
+        shot.rimHitAt != null &&
+        shot.elapsed - shot.rimHitAt > 0.55
+      ) {
+        game?.onShotLoose?.(this, shot);
+        this.shot = null;
+        this.state = 'loose';
+        this.outFlag = false;
+        return;
       }
     } else if (this.state === 'pass') {
       this.pass.elapsed += dt;
@@ -337,27 +344,31 @@ export class Ball {
     const rimX = COURT.rimX;
     const sign = this.shot?.hoopSign ?? (this.pos.x >= 0 ? 1 : -1);
 
-    // --- score detection: crossing the rim plane downward through the hoop
+    // --- score detection: the ball must actually be inside the net, not just
+    // crossing the rim plane. This keeps the scoreboard in sync with what the
+    // player sees: no points while the ball is still above/around the rim, and
+    // points for a shot that rolls through after clipping the rim.
+    const netY = rimY - 0.18;
+    const hx = sign * rimX;
+    const netHoriz = Math.hypot(this.pos.x - hx, this.pos.z);
     if (
       this.state === 'shot' &&
       this.shot &&
       !this.shot.scored &&
       this.vel.y < 0 &&
-      prevY > rimY &&
-      this.pos.y <= rimY
+      this.pos.y <= netY &&
+      this.pos.y > netY - 0.9 &&
+      netHoriz < COURT.rimRadius
     ) {
-      const hx = sign * rimX;
-      const horiz = Math.hypot(this.pos.x - hx, this.pos.z);
-      if (horiz < COURT.rimRadius - R * 0.35) {
-        this.shot.scored = true;
-        this.shot.resolved = true;
-        // Swish drop: kill most of the forward momentum so the ball falls
-        // through the net instead of clanging into the backboard behind it.
-        this.vel.x *= 0.12;
-        this.vel.z *= 0.12;
-        this.vel.y = Math.min(this.vel.y, -1.4);
-        game?.onShotScored?.(this, this.shot);
-      }
+      this.shot.scored = true;
+      this.shot.resolved = true;
+      this.shot.scoredAtY = this.pos.y;
+      // Swish drop: kill most of the forward momentum so the ball falls
+      // through the net instead of clanging into the backboard behind it.
+      this.vel.x *= 0.12;
+      this.vel.z *= 0.12;
+      this.vel.y = Math.min(this.vel.y, -1.4);
+      game?.onShotScored?.(this, this.shot);
     }
 
     // --- backboard collision
@@ -425,14 +436,7 @@ export class Ball {
           if (this.shot) {
             if (!this.shot.rimHit) game?.onRimHit?.(this);
             this.shot.rimHit = true;
-          }
-          // after first contact a shot is live
-          if (this.state === 'shot' && !this.shot?.scored) {
-            const sd = this.shot;
-            game?.onShotLoose?.(this, sd);
-            this.shot = null;
-            this.state = 'loose';
-            this.outFlag = false;
+            if (this.shot.rimHitAt == null) this.shot.rimHitAt = this.shot.elapsed;
           }
         }
       }

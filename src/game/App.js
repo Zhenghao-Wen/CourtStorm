@@ -607,6 +607,8 @@ export class App {
       setHomeBall(x = 6, z = 0) {
         const g = app.game;
         const pg = g.teams.home.players[0];
+        g.inboundPassRequired = false;
+        g.inbounder = null;
         g.state = 'live';
         g.possession = 'home';
         g.clock = Math.max(g.clock, 60);

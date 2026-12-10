@@ -92,6 +92,8 @@ export class Game {
     this.screenCooldown = 0;
     this.passAlleyOop = false;
     this.alleyOopCooldown = 0;
+    this.inboundPassRequired = false;
+    this.inbounder = null;
     this.fastBreak = null;
     this.deadTimer = 0;
     this.inboundTimer = 0;
@@ -102,6 +104,8 @@ export class Game {
     this.tipTimer = 0;
     this.tipDone = false;
     this.pendingReplay = null;
+    this.inboundPassRequired = false;
+    this.inbounder = null;
     this.replay.reset();
     this.ft = null;
     this.lastScoredSign = 1;
@@ -258,6 +262,8 @@ export class Game {
     this.tipTimer = 0;
     this.tipDone = false;
     this.pendingReplay = null;
+    this.inboundPassRequired = false;
+    this.inbounder = null;
     this.replay.reset();
     this.tipWinner = null;
     this.pendingQuarterEnd = false;
@@ -552,7 +558,7 @@ export class Game {
     if (this.state !== 'live') return;
     this.shotClockViolated = true;
     const teamId = this.possession || this.ball.lastTouchTeam || 'home';
-    this.turnover(teamId, 'shotclock', { x: this.ball.pos.x, z: this.ball.pos.z });
+    this.turnover(teamId, 'shotclock', { x: this.ball.pos.x, z: this.ball.pos.z }, this.ball.owner);
   }
 
   updatePaintTimers(dt) {
@@ -574,10 +580,15 @@ export class Game {
     }
     if (violationPlayer) {
       const side = violationPlayer.pos.z >= 0 ? 1 : -1;
-      this.turnover(offId, 'threeSeconds', {
-        x: attack * (COURT.ftX + 0.8),
-        z: side * (COURT.halfW - 1.1),
-      });
+      this.turnover(
+        offId,
+        'threeSeconds',
+        {
+          x: attack * (COURT.ftX + 0.8),
+          z: side * (COURT.halfW - 1.1),
+        },
+        violationPlayer
+      );
       return;
     }
     if (this.controlled && this.paintTimers.get(this.controlled) > 2.05) {
@@ -597,13 +608,13 @@ export class Game {
         this.frontcourtEstablished = true;
         this.backcourtTimer = 0;
       } else if (this.backcourtTimer <= 0) {
-        this.turnover(this.possession, 'eightSeconds', { x: 0, z: 0 });
+        this.turnover(this.possession, 'eightSeconds', { x: 0, z: 0 }, this.ball.owner);
         return;
       } else if (this.backcourtTimer < 4.2) {
         this.uiWarning = `8 秒推进 · ${this.backcourtTimer.toFixed(1)}s`;
       }
     } else if (localX < -0.9) {
-      this.turnover(this.possession, 'backcourt', { x: 0, z: 0 });
+      this.turnover(this.possession, 'backcourt', { x: 0, z: 0 }, this.ball.owner);
     }
   }
 
@@ -712,6 +723,10 @@ export class Game {
   startCharge() {
     const c = this.controlled;
     if (!c || this.ball.owner !== c || c.action) return;
+    if (this.inboundPassRequired && c === this.inbounder) {
+      this.ui?.toast('发球违例', 'foul', '发球后必须先传球，不能直接投篮');
+      return;
+    }
     if (this.charge.active) return;
     this.charge.active = true;
     this.charge.value = 0;
@@ -910,6 +925,10 @@ export class Game {
     if (this.state !== 'live') return false;
     if (!player || this.ball.owner !== player || player.action) return false;
     if (this.ball.state !== 'dribble' && this.ball.state !== 'held') return false;
+    if (this.inboundPassRequired && player === this.inbounder) {
+      this.ui?.toast('发球违例', 'foul', '发球后必须先传球，不能直接投篮');
+      return false;
+    }
     const attack = player.team.attack;
     const hoopX = attack * COURT.rimX;
     const dist = Math.hypot(player.pos.x - hoopX, player.pos.z);
@@ -1225,6 +1244,10 @@ export class Game {
     const data = player.pendingPass;
     if (!data) return;
     player.pendingPass = null;
+    if (this.inboundPassRequired && player === this.inbounder) {
+      this.inboundPassRequired = false;
+      this.inbounder = null;
+    }
     const receiver = data.receiver;
     if (this.ball.owner !== player) return;
     if (this.state !== 'live' && !data.isFreeThrow) return;
@@ -1310,12 +1333,16 @@ export class Game {
       this.ball.lastTouch = player;
       this.ball.lastTouchTeam = player.team.id;
       this.possession = null;
+      this.inboundPassRequired = false;
+      this.inbounder = null;
       this.lastShot = null;
       this.lastLooseAt = this.gameTime;
       this.pickupBlockUntil = this.gameTime + 0.12;
       player.stats.steals++;
       player.team.steals++;
       this.stats.steals++;
+      handler.stats.turnovers++;
+      handler.team.turnovers++;
       this.audio?.steal();
       this.audio?.cheer(0.35);
       this.cameraRig?.kick(0.22);
@@ -1542,6 +1569,8 @@ export class Game {
       points,
       shooter: shooter.name,
       assist: assistedBy?.name ?? null,
+      ballY: +this.ball.pos.y.toFixed(2),
+      rimY: COURT.rimHeight,
     });
     // High-light replay: dunks, threes, and buzzer beaters.
     const buzzer = !!(shot.buzzer || this.clock <= 1.2 || shot.clockAtRelease <= 0.2);
@@ -1597,10 +1626,12 @@ export class Game {
       return;
     }
     if (this.shotClockExpired) {
-      this.turnover(shot.shooter.team.id, 'shotclock', {
-        x: this.ball.pos.x,
-        z: this.ball.pos.z,
-      });
+      this.turnover(
+        shot.shooter.team.id,
+        'shotclock',
+        { x: this.ball.pos.x, z: this.ball.pos.z },
+        shot.shooter
+      );
       return;
     }
     this.lastShot = {
@@ -1644,10 +1675,15 @@ export class Game {
   onBallOut(ball, pos) {
     if (this.state !== 'live') return;
     const lastTeam = ball.lastTouchTeam || this.possession || 'home';
-    this.turnover(lastTeam, 'out', {
-      x: clamp(pos.x, -COURT.halfL + 0.6, COURT.halfL - 0.6),
-      z: clamp(pos.z, -COURT.halfW + 0.6, COURT.halfW - 0.6),
-    });
+    this.turnover(
+      lastTeam,
+      'out',
+      {
+        x: clamp(pos.x, -COURT.halfL + 0.6, COURT.halfL - 0.6),
+        z: clamp(pos.z, -COURT.halfW + 0.6, COURT.halfW - 0.6),
+      },
+      ball.lastTouch
+    );
   }
 
   onPassComplete(ball, receiver, passInfo) {
@@ -1686,6 +1722,11 @@ export class Game {
 
   onPassIntercepted(ball, interceptor, intended) {
     if (this.state !== 'live') return;
+    const passer = this.lastPass?.passer;
+    if (passer) {
+      passer.stats.turnovers++;
+      passer.team.turnovers++;
+    }
     this.ball.release();
     this.ball.giveTo(interceptor);
     this.ball.state = 'dribble';
@@ -1701,6 +1742,8 @@ export class Game {
     this.lastPass = null;
     this.lastShot = null;
     this.passAlleyOop = false;
+    this.inboundPassRequired = false;
+    this.inbounder = null;
     interceptor.stats.steals++;
     interceptor.team.steals++;
     this.stats.steals++;
@@ -1728,6 +1771,8 @@ export class Game {
   // Possession / dead ball / inbound
   // -------------------------------------------------------------------------
   setPossession(teamId, { shotClock = 24 } = {}) {
+    this.inboundPassRequired = false;
+    this.inbounder = null;
     const prev = this.possession;
     if (prev !== teamId) {
       this.ai?.resetAll?.();
@@ -1782,6 +1827,10 @@ export class Game {
     this.ball.giveTo(pg);
     this.ball.state = 'dribble';
     this.setPossession(teamId, { shotClock: 24 });
+    // FIBA/NBA inbounds must be passed in; the inbounder may not turn and
+    // shoot before the ball is released.
+    this.inboundPassRequired = true;
+    this.inbounder = pg;
     this.setControlled(teamId === 'home' ? pg : this.nearestHomeDefender(pg));
     this.audio?.whistle();
     const reasonText =
@@ -1863,9 +1912,15 @@ export class Game {
     }
   }
 
-  turnover(teamId, reason, spot) {
+  turnover(teamId, reason, spot, culprit = null) {
     if (this.state !== 'live' && this.state !== 'freeThrow') return;
     if (this.state === 'freeThrow') return;
+    let player = culprit;
+    if (!player) {
+      if (this.ball.owner && this.ball.owner.team.id === teamId) player = this.ball.owner;
+      else if (this.ball.lastTouch && this.ball.lastTouch.team?.id === teamId) player = this.ball.lastTouch;
+    }
+    if (player) player.stats.turnovers++;
     this.state = 'dead';
     this.deadTimer = 1.1;
     this.fastBreak = null;
@@ -2029,6 +2084,8 @@ export class Game {
       shooter = team.players.find((p) => BEST_FT.includes(p.role)) || team.players[0];
     }
     this.state = 'freeThrow';
+    this.inboundPassRequired = false;
+    this.inbounder = null;
     this.ft = {
       teamId,
       count,
@@ -2449,6 +2506,10 @@ export class Game {
       this.uiWarning = '';
       return;
     }
+    if (this.inboundPassRequired && this.ball.owner === this.controlled) {
+      this.uiWarning = '发球 · 必须先传球';
+      return;
+    }
     const paint = this.paintTimers.get(this.controlled) || 0;
     if (paint > 2.05) {
       this.uiWarning = `禁区 3 秒警告 · ${Math.max(0, 3 - paint).toFixed(1)}s`;
@@ -2497,6 +2558,7 @@ export class Game {
         steals: p.stats.steals,
         blocks: p.stats.blocks,
         fouls: p.stats.fouls,
+        turnovers: p.stats.turnovers,
         plusMinus: p.stats.plusMinus,
         fgm: p.stats.fgm,
         fga: p.stats.fga,
@@ -2516,6 +2578,7 @@ export class Game {
         assists: sum('assists'),
         steals: sum('steals'),
         blocks: sum('blocks'),
+        turnovers: team.turnovers,
         fgm: sum('fgm'),
         fga: sum('fga'),
         tpm: sum('tpm'),
