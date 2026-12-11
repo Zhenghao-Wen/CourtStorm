@@ -49,6 +49,7 @@ export class Player {
     this.maxSpeed = 5.1 + (data.speed - 65) * 0.042;
     this.accel = 15 + (data.accel ?? data.speed) * 0.07;
     this.heightScale = data.height / 1.95;
+    this.frame = clamp(0.9 + (data.strength - 60) * 0.0035, 0.9, 1.14);
     this.radius = 0.36;
 
     this.teamHasBall = false;
@@ -158,6 +159,34 @@ export class Player {
       white: new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.6 }),
     };
 
+    // Procedural cloth sway: a tiny vertex displacement at the hems makes the
+    // jersey and shorts move with momentum without a physics sim.
+    this.clothUniforms = {
+      time: { value: 0 },
+      sway: { value: 0 },
+    };
+    const addClothSway = (material, mode) => {
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uClothTime = this.clothUniforms.time;
+        shader.uniforms.uClothSway = this.clothUniforms.sway;
+        shader.vertexShader =
+          'uniform float uClothTime;\nuniform float uClothSway;\n' + shader.vertexShader;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float hem = ${
+            mode === 'jersey'
+              ? '1.0 - smoothstep(0.0, 0.22, position.y)'
+              : 'clamp((0.05 - position.y) / 0.25, 0.0, 1.0)'
+          };
+          transformed.x += sin(uClothTime * 6.0 + position.y * 18.0 + position.x * 10.0) * uClothSway * hem * 0.018;
+          transformed.z += cos(uClothTime * 5.0 + position.x * 12.0) * uClothSway * hem * 0.012;`
+        );
+      };
+      material.customProgramCacheKey = () => 'cloth-' + mode;
+    };
+    addClothSway(this.mats.jersey, 'jersey');
+
     const capsule = (r, len, radial = 10) => new THREE.CapsuleGeometry(r, len, 5, radial);
 
     this.body = new THREE.Group();
@@ -171,7 +200,9 @@ export class Player {
     const shorts = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.19, 0.31, 16), this.mats.shorts);
     shorts.geometry.scale(1, 1, 0.82);
     shorts.position.y = -0.05;
+    shorts.scale.x = this.frame;
     shorts.castShadow = true;
+    this.shortsMesh = shorts;
     this.hips.add(shorts);
     for (const side of [-1, 1]) {
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.28, 0.06), this.mats.trim);
@@ -206,6 +237,9 @@ export class Player {
     const torsoMesh = new THREE.Mesh(torsoGeo, this.mats.jersey);
     torsoMesh.castShadow = true;
     torsoMesh.receiveShadow = true;
+    torsoMesh.scale.x = this.frame;
+    torsoMesh.scale.z = 0.94 + (this.frame - 0.9) * 0.4;
+    this.jerseyMesh = torsoMesh;
     this.torso.add(torsoMesh);
 
     // shoulder/neck trim
@@ -308,12 +342,16 @@ export class Player {
     this.headGroup.add(hair);
 
     // face
-    const eyeGeo = new THREE.SphereGeometry(0.012, 8, 6);
-    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1a1210, roughness: 0.3 });
+    const scleraMat = new THREE.MeshStandardMaterial({ color: 0xf3ece2, roughness: 0.45 });
+    const irisMat = new THREE.MeshStandardMaterial({ color: 0x1a1210, roughness: 0.25 });
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(eyeGeo, eyeMat);
-      eye.position.set(side * 0.043, 0.025, 0.116);
-      this.headGroup.add(eye);
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.017, 10, 8), scleraMat);
+      sclera.scale.set(0.72, 1, 0.45);
+      sclera.position.set(side * 0.043, 0.025, 0.116);
+      this.headGroup.add(sclera);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 8, 6), irisMat);
+      iris.position.set(side * 0.043, 0.025, 0.13);
+      this.headGroup.add(iris);
       const brow = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.008, 0.012), this.mats.hair);
       brow.position.set(side * 0.043, 0.058, 0.118);
       brow.rotation.z = side * 0.12;
@@ -335,10 +373,35 @@ export class Player {
       this.headGroup.add(band);
     }
 
+    // Hair / facial-hair variants keep the roster from looking cloned.
+    const style = (this.number + (this.index || 0)) % 4;
+    if (style === 1) {
+      const curlGeo = new THREE.SphereGeometry(0.045, 8, 6);
+      for (let ci = 0; ci < 9; ci++) {
+        const curl = new THREE.Mesh(curlGeo, this.mats.hair);
+        const a = (ci / 9) * TAU;
+        curl.position.set(Math.cos(a) * 0.1, 0.06 + Math.sin(ci * 1.7) * 0.035, Math.sin(a) * 0.085);
+        curl.scale.set(0.8, 0.65, 0.8);
+        this.headGroup.add(curl);
+      }
+    } else if (style === 2) {
+      for (let bi = 0; bi < 4; bi++) {
+        const braid = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.01, 0.16, 6), this.mats.hair);
+        braid.position.set(-0.075 + bi * 0.05, 0.09, -0.075);
+        braid.rotation.x = -0.35;
+        this.headGroup.add(braid);
+      }
+    } else if (style === 3 && !d.headband) {
+      const beard = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 6), this.mats.hair);
+      beard.scale.set(0.92, 0.52, 0.55);
+      beard.position.set(0, -0.045, 0.085);
+      this.headGroup.add(beard);
+    }
+
     // --- arms ---
     const makeArm = (side) => {
       const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.255, 0.44, 0);
+      shoulder.position.set(side * 0.255 * this.frame, 0.44, 0);
       this.torso.add(shoulder);
 
       // sleeve
@@ -390,6 +453,15 @@ export class Player {
         band.position.y = 0.035;
         hand.add(band);
       }
+      // A compact palm/knuckle silhouette reads better at gameplay distance
+      // than long separated primitive fingers, which looked like claws.
+      const knuckleGeo = new THREE.SphereGeometry(0.011, 6, 5);
+      for (let f = 0; f < 3; f++) {
+        const knuckle = new THREE.Mesh(knuckleGeo, this.mats.skin);
+        knuckle.position.set((f - 1) * 0.022, -0.038, -0.022);
+        knuckle.scale.set(1, 0.7, 0.65);
+        hand.add(knuckle);
+      }
       const anchor = new THREE.Object3D();
       anchor.position.set(0, -0.02, 0.02);
       hand.add(anchor);
@@ -401,7 +473,7 @@ export class Player {
     // --- legs ---
     const makeLeg = (side) => {
       const hip = new THREE.Group();
-      hip.position.set(side * 0.105, -0.04, 0);
+      hip.position.set(side * 0.105 * this.frame, -0.04, 0);
       this.hips.add(hip);
       const thigh = new THREE.Mesh(capsule(0.095, 0.27, 10), this.mats.skin);
       thigh.position.y = -0.24;
@@ -412,8 +484,10 @@ export class Player {
       shortLeg.position.set(0, -0.12, 0);
       shortLeg.castShadow = true;
       hip.add(shortLeg);
-      const shortHem = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.008, 6, 14), this.mats.trim);
-      shortHem.rotation.x = Math.PI / 2;
+      const shortHem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.096, 0.096, 0.014, 18),
+        this.mats.trim
+      );
       shortHem.position.set(0, -0.225, 0);
       hip.add(shortHem);
       const knee = new THREE.Group();
@@ -717,6 +791,10 @@ export class Player {
   // -------------------------------------------------------------------------
   update(dt, game) {
     this.time += dt;
+    if (this.clothUniforms) {
+      this.clothUniforms.time.value = this.time;
+      this.clothUniforms.sway.value = clamp(this.speed / 5.5 + Math.abs(this.turnLean || 0) * 0.6, 0, 1.3);
+    }
     if (this.chargeTimer > 0) {
       this.chargeTimer = Math.max(0, this.chargeTimer - dt);
       if (this.chargeTimer <= 0) this.chargeStance = false;

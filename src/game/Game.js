@@ -28,6 +28,7 @@ import { Ball } from '../world/Ball.js';
 import { Player } from '../world/Player.js';
 import { AI } from '../ai/AI.js';
 import { ReplaySystem } from './Replay.js';
+import { ChallengeMode } from './ChallengeMode.js';
 
 const BEST_FT = ['PG', 'SG', 'SF'];
 
@@ -78,6 +79,7 @@ export class Game {
     this.ai = new AI(this);
     this.ai.init();
     this.replay = new ReplaySystem(this);
+    this.challengeMode = null;
     this.pendingReplay = null;
 
     this.charge = { active: false, value: 0, player: null };
@@ -266,6 +268,25 @@ export class Game {
   // -------------------------------------------------------------------------
   // Game start / tip-off
   // -------------------------------------------------------------------------
+  startChallenge(type) {
+    this.challengeMode = new ChallengeMode(this, type);
+    this.settings.replays = false;
+    this.autoplay = false;
+    this.paused = false;
+    this.app.attract = false;
+    this.app.ui?.hideMenu?.();
+    this.app.ui?.hideHUD?.();
+    this.app.ui?.hidePause?.();
+    this.app.ui?.hideBreak?.();
+    this.app.ui?.hideEnd?.();
+    this.app.ui?.hideChallengeEnd?.();
+    this.app.ui?.showChallengeHud?.(this.challengeMode.snapshot());
+    this.challengeMode.start();
+    this.app.cameraRig?.setMode?.('third');
+    this.app.ui?.setTouchVisible?.(this.app.shouldShowTouch?.() ?? false);
+    return this;
+  }
+
   start() {
     this.attract = false;
     this.resetStats();
@@ -392,6 +413,13 @@ export class Game {
     if (this.paused || this.state === 'attract') return;
     dt = clamp(dt * this.timeScale, 0, 0.05);
     this.gameTime += dt;
+
+    if (this.state === 'challenge' && this.challengeMode) {
+      this.challengeMode.update(dt);
+      this.updateArenaMood(dt);
+      return;
+    }
+    if (this.state === 'challengeEnd') return;
 
     if (this.state === 'replay') {
       if (this.app.input.consume('shoot') || this.app.input.consume('pass')) {
@@ -699,7 +727,7 @@ export class Game {
   updateUserInput(dt) {
     const c = this.controlled;
     if (!c) return;
-    if (this.state !== 'live') return;
+    if (this.state !== 'live' && this.state !== 'challenge') return;
 
     const rawMove = this.app.input.move;
     const move = this.screenToWorldMove(rawMove.x, rawMove.z);
@@ -980,7 +1008,7 @@ export class Game {
   }
 
   requestShot(player, opts = {}) {
-    if (this.state !== 'live') return false;
+    if (this.state !== 'live' && this.state !== 'challenge') return false;
     if (!player || this.ball.owner !== player || player.action) return false;
     if (this.ball.state !== 'dribble' && this.ball.state !== 'held') return false;
     if (this.inboundPassRequired && player === this.inbounder) {
@@ -997,6 +1025,7 @@ export class Game {
       else if (dist < 2.75) kind = 'layup';
       else kind = 'jumper';
     }
+    if (this.challengeMode?.type === 'dunk' && !opts.kind && dist < 5.2) kind = 'dunk';
     const three =
       (kind === 'jumper' || kind === 'stepback') &&
       isThreePointer(player.pos.x, player.pos.z, attack);
@@ -1033,6 +1062,11 @@ export class Game {
         andOne = true;
         foulDefender = evalResult.def;
       }
+    }
+    if (this.challengeMode) {
+      blockable = false;
+      foulDefender = null;
+      andOne = false;
     }
     const contest = evalResult.contest;
     let target;
@@ -1115,7 +1149,7 @@ export class Game {
     if (!data) return;
     player.pendingShot = null;
     if (this.ball.owner !== player) return;
-    if (this.state !== 'live' && !data.isFreeThrow) return;
+    if (this.state !== 'live' && this.state !== 'challenge' && !data.isFreeThrow) return;
 
     // Deflection at the release point.
     if (data.blockChance > 0) {
@@ -1185,6 +1219,7 @@ export class Game {
     this.ball.lastTouch = player;
     this.ball.lastTouchTeam = player.team.id;
     this.possession = player.team.id;
+    this.challengeMode?.onShotReleased?.(this.ball.shot);
     this.ballPickupBlockUntil = this.gameTime + 0.05;
     this.logEvent('shotReleased', {
       player: player.name,
@@ -1309,7 +1344,7 @@ export class Game {
     }
     const receiver = data.receiver;
     if (this.ball.owner !== player) return;
-    if (this.state !== 'live' && !data.isFreeThrow) return;
+    if (this.state !== 'live' && this.state !== 'challenge' && !data.isFreeThrow) return;
     const from = new THREE.Vector3();
     player.getHeldBallPosition(from);
     this.ball.pos.copy(from);
@@ -1631,6 +1666,10 @@ export class Game {
   // Ball callbacks
   // -------------------------------------------------------------------------
   onShotScored(ball, shot) {
+    if (this.state === 'challenge' && this.challengeMode) {
+      this.challengeMode.onShotScored(shot);
+      return;
+    }
     if (shot.gameProcessed) return;
     shot.gameProcessed = true;
     if (this.state === 'freeThrow') {
@@ -1726,6 +1765,10 @@ export class Game {
   }
 
   onShotLoose(ball, shot) {
+    if (this.state === 'challenge' && this.challengeMode) {
+      this.challengeMode.onShotLoose(shot);
+      return;
+    }
     if (shot.gameProcessed && !shot.scored) {
       // Already handled as a foul/block etc.
     }
@@ -1807,6 +1850,10 @@ export class Game {
   }
 
   onBallOut(ball, pos) {
+    if (this.state === 'challenge' && this.challengeMode) {
+      this.challengeMode.onBallOut();
+      return;
+    }
     if (this.state !== 'live') return;
     const lastTeam = ball.lastTouchTeam || this.possession || 'home';
     this.turnover(
@@ -2821,6 +2868,8 @@ export class Game {
     this.ball.trailLine.material?.dispose?.();
     this.allPlayers.length = 0;
     this.ai = null;
+    this.challengeMode?.dispose?.();
+    this.challengeMode = null;
     this.replay?.dispose?.();
   }
 }

@@ -6,6 +6,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { TextureFactory } from '../world/Textures.js';
 import { Court } from '../world/Court.js';
 import { Arena } from '../world/Arena.js';
@@ -75,10 +76,15 @@ export class App {
     this.attract = true;
     this.lastHudUpdate = 0;
     this.game = null;
+    this.challengeType = null;
     this.ready = false;
     this.debug = new URLSearchParams(location.search).has('debug');
     this.fpsSamples = [];
     this.frameCount = 0;
+    this.renderScale = 1;
+    this.perfAcc = 0;
+    this.perfFrames = 0;
+    this.adaptTimer = 0;
   }
 
   loadSettings() {
@@ -239,6 +245,12 @@ export class App {
     fill.target.position.set(0, 0, 0);
     this.scene.add(fill, fill.target);
 
+    // cool back/rim light separates the players from the dark bowl
+    const rim = new THREE.DirectionalLight(0x5fa8ff, 0.24);
+    rim.position.set(-8, 10, -18);
+    rim.target.position.set(0, 1.2, 0);
+    this.scene.add(rim, rim.target);
+
     // overhead arena banks
     const spotColor = 0xdfefff;
     const spots = [
@@ -274,6 +286,17 @@ export class App {
     const composer = new EffectComposer(this.renderer);
     const renderPass = new RenderPass(this.scene, this.camera);
     composer.addPass(renderPass);
+    this.bloomPass = null;
+    if (q === 'high') {
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.11,
+        0.28,
+        1.02
+      );
+      composer.addPass(bloom);
+      this.bloomPass = bloom;
+    }
     const output = new OutputPass();
     composer.addPass(output);
     const finalPass = new ShaderPass(VignetteShader);
@@ -291,11 +314,21 @@ export class App {
   applyPixelRatio() {
     const q = this.settings.quality;
     const dpr = window.devicePixelRatio || 1;
-    const target = q === 'high' ? Math.min(dpr, 1.75) : q === 'medium' ? Math.min(dpr, 1.4) : 1;
+    const base = q === 'high' ? Math.min(dpr, 1.75) : q === 'medium' ? Math.min(dpr, 1.4) : 1;
+    const target = base * (q === 'low' ? 1 : this.renderScale);
     this.renderer.setPixelRatio(target);
+    this.composer?.setPixelRatio?.(target);
+    this.lastPixelRatio = target;
   }
 
   applyWorldSettings() {
+    this.renderScale = 1;
+    this.perfAcc = 0;
+    this.perfFrames = 0;
+    if (this.scene) {
+      this.scene.environmentIntensity =
+        this.settings.quality === 'high' ? 0.42 : this.settings.quality === 'medium' ? 0.34 : 0.26;
+    }
     this.applyPixelRatio();
     if (this.keyLight) {
       const size = this.settings.quality === 'high' ? 2048 : this.settings.quality === 'medium' ? 2048 : 1024;
@@ -387,6 +420,8 @@ export class App {
     this.attract = true;
     this.arena.jumboGroup.visible = true;
     this.cameraRig.setMode('intro');
+    this.ui.hideChallengeHud();
+    this.ui.hideChallengeEnd();
     this.ui.showMenu();
     this.ui.hideHUD();
     this.ui.setTouchVisible(false);
@@ -399,11 +434,14 @@ export class App {
     this.audio.init();
     this.attract = false;
     this.paused = false;
+    this.challengeType = null;
     const seed = (Date.now() ^ 0x9e3779b9) >>> 0;
     this.game = new Game(this, { settings: this.settings, seed });
     this.game.start();
     this.arena.jumboGroup.visible = false;
     this.ui.hideMenu();
+    this.ui.hideChallengeEnd();
+    this.ui.hideChallengeHud();
     this.ui.showHUD();
     this.ui.hidePause();
     this.ui.hideBreak();
@@ -415,6 +453,32 @@ export class App {
     this.ui.last = {};
   }
 
+  startChallenge(type) {
+    if (!['three', 'dunk', 'one'].includes(type)) return;
+    this.arena?.stopHalftimeShow?.();
+    if (this.game) this.game.dispose();
+    this.audio.init();
+    this.attract = false;
+    this.paused = false;
+    this.challengeType = type;
+    const seed = (Date.now() ^ 0x9e3779b9) >>> 0;
+    this.game = new Game(this, { settings: this.settings, seed });
+    this.game.startChallenge(type);
+    this.arena.jumboGroup.visible = true;
+    this.ui.hideMenu();
+    this.ui.hideHUD();
+    this.ui.hidePause();
+    this.ui.hideBreak();
+    this.ui.hideEnd();
+    this.ui.hideReplay();
+    this.ui.hideChallengeEnd();
+    this.ui.showChallengeHud(this.game.challengeMode.snapshot());
+    this.ui.setTouchVisible(this.shouldShowTouch());
+    this.cameraRig.setMode('third');
+    this.cameraRig.focus.set(0, 0, 0);
+    this.ui.last = {};
+  }
+
   quitToMenu() {
     this.audio.uiClick();
     this.createAttractGame();
@@ -422,6 +486,7 @@ export class App {
 
   togglePause(force) {
     if (this.attract || !this.game) return;
+    if (this.game.challengeMode) return;
     if (['gameover', 'quarterBreak', 'replay'].includes(this.game.state)) return;
     const next = force === undefined ? !this.paused : force;
     if (next === this.paused) return;
@@ -475,6 +540,7 @@ export class App {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.composer?.setSize(w, h);
+    this.bloomPass?.setSize(w, h);
     if (this.finalPass) this.finalPass.uniforms.resolution.value.set(w, h);
     this.ui?.setTouchVisible(this.shouldShowTouch() && !this.attract);
     this.applyPixelRatio();
@@ -493,6 +559,7 @@ export class App {
     const dt = clamp(this.clock.getDelta(), 0.0001, 0.05);
     this.frameCount++;
     this.input.update(dt);
+    this.updateAdaptiveResolution(dt);
 
     if (this.game) {
       if (!this.paused && !this.attract) {
@@ -511,7 +578,11 @@ export class App {
     this.lastHudUpdate += dt;
     if (this.lastHudUpdate > 0.08) {
       this.lastHudUpdate = 0;
-      if (!this.attract && this.game) {
+      if (this.game?.challengeMode) {
+        if (this.game.state === 'challenge') {
+          this.ui.updateChallengeHud(this.game.challengeMode.snapshot());
+        }
+      } else if (!this.attract && this.game) {
         this.ui.updateHUD(this.game);
       }
     }
@@ -519,6 +590,26 @@ export class App {
     if (this.finalPass) this.finalPass.uniforms.time.value = this.frameCount * 0.016;
     this.render();
     this.input.endFrame();
+  }
+
+  updateAdaptiveResolution(dt) {
+    if (this.settings.quality === 'low') return;
+    this.perfAcc += dt;
+    this.perfFrames++;
+    this.adaptTimer += dt;
+    if (this.adaptTimer < 1.1) return;
+    const avg = this.perfAcc / Math.max(1, this.perfFrames);
+    this.adaptTimer = 0;
+    this.perfAcc = 0;
+    this.perfFrames = 0;
+    let next = this.renderScale;
+    if (avg > 1 / 38 && next > 0.68) next = Math.max(0.68, next - 0.06);
+    else if (avg < 1 / 56 && next < 1) next = Math.min(1, next + 0.03);
+    if (Math.abs(next - this.renderScale) > 0.001) {
+      this.renderScale = next;
+      this.applyPixelRatio();
+      this.composer?.setSize(window.innerWidth, window.innerHeight);
+    }
   }
 
   render() {

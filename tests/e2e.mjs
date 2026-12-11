@@ -654,6 +654,35 @@ async function main() {
   assert.ok(ai.shots >= 2, `AI should generate multiple shots, got ${ai.shots}`);
   assert.equal(ai.badShots.length, 0, `AI should not shoot from logo range: ${JSON.stringify(ai.badShots)}`);
   assert.equal(ai.earlyScores.length, 0, 'scoreboard should update only after the ball is below the rim');
+
+  // ---- challenge mode ------------------------------------------------------
+  const challenge = await page.evaluate(() => {
+    const cs = window.__CS__;
+    cs.app.startChallenge('three');
+    const g = cs.game;
+    g.rng = () => 0.01;
+    g.userShoot(1.0);
+    cs.advance(2.2);
+    const cm = g.challengeMode;
+    const hud = !document.getElementById('challenge-hud').classList.contains('hidden');
+    const before = { attempts: cm.ch.attempts, makes: cm.ch.makes, score: cm.ch.score };
+    cm.ch.timeLeft = 0.1;
+    cs.advance(0.3);
+    return {
+      hud,
+      before,
+      state: g.state,
+      endVisible: !document.getElementById('screen-challenge-end').classList.contains('hidden'),
+      hudHidden: document.getElementById('challenge-hud').classList.contains('hidden'),
+      title: document.getElementById('challenge-end-title').textContent,
+    };
+  });
+  assert.ok(challenge.hud, 'challenge HUD should be visible');
+  assert.ok(challenge.before.attempts >= 1, 'challenge shot should count as an attempt');
+  assert.ok(challenge.before.makes >= 1, 'forced challenge shot should score');
+  assert.equal(challenge.state, 'challengeEnd');
+  assert.ok(challenge.endVisible && challenge.hudHidden);
+  assert.ok(challenge.title.includes('三分'));
   await page.close();
 
   // ---- mobile / touch ------------------------------------------------------
@@ -685,7 +714,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, mobile touch.');
+  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, mobile touch, challenge three-point contest.');
 }
 
 try {
