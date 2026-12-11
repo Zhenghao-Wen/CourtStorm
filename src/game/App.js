@@ -81,10 +81,6 @@ export class App {
     this.debug = new URLSearchParams(location.search).has('debug');
     this.fpsSamples = [];
     this.frameCount = 0;
-    this.renderScale = 1;
-    this.perfAcc = 0;
-    this.perfFrames = 0;
-    this.adaptTimer = 0;
   }
 
   loadSettings() {
@@ -303,9 +299,12 @@ export class App {
     finalPass.uniforms.resolution.value.set(window.innerWidth, window.innerHeight);
     finalPass.uniforms.intensity.value = q === 'high' ? 1 : 0.75;
     composer.addPass(finalPass);
-    if (q === 'high' && this.renderer.capabilities.isWebGL2) {
-      composer.renderTarget1.samples = 4;
-      composer.renderTarget2.samples = 4;
+    if (this.renderer.capabilities.isWebGL2) {
+      const samples = q === 'high' ? 4 : q === 'medium' ? 2 : 0;
+      if (samples > 0) {
+        composer.renderTarget1.samples = samples;
+        composer.renderTarget2.samples = samples;
+      }
     }
     this.composer = composer;
     this.finalPass = finalPass;
@@ -314,17 +313,17 @@ export class App {
   applyPixelRatio() {
     const q = this.settings.quality;
     const dpr = window.devicePixelRatio || 1;
-    const base = q === 'high' ? Math.min(dpr, 1.75) : q === 'medium' ? Math.min(dpr, 1.4) : 1;
-    const target = base * (q === 'low' ? 1 : this.renderScale);
+    // Keep the drawing buffer close to native resolution. The old adaptive
+    // downscale could leave the canvas permanently soft/pixelated on high-DPI
+    // screens, so clarity is now controlled only by the explicit quality tier.
+    const target =
+      q === 'high' ? Math.min(dpr, 2) : q === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 1.15);
     this.renderer.setPixelRatio(target);
     this.composer?.setPixelRatio?.(target);
     this.lastPixelRatio = target;
   }
 
   applyWorldSettings() {
-    this.renderScale = 1;
-    this.perfAcc = 0;
-    this.perfFrames = 0;
     if (this.scene) {
       this.scene.environmentIntensity =
         this.settings.quality === 'high' ? 0.42 : this.settings.quality === 'medium' ? 0.34 : 0.26;
@@ -559,7 +558,6 @@ export class App {
     const dt = clamp(this.clock.getDelta(), 0.0001, 0.05);
     this.frameCount++;
     this.input.update(dt);
-    this.updateAdaptiveResolution(dt);
 
     if (this.game) {
       if (!this.paused && !this.attract) {
@@ -590,26 +588,6 @@ export class App {
     if (this.finalPass) this.finalPass.uniforms.time.value = this.frameCount * 0.016;
     this.render();
     this.input.endFrame();
-  }
-
-  updateAdaptiveResolution(dt) {
-    if (this.settings.quality === 'low') return;
-    this.perfAcc += dt;
-    this.perfFrames++;
-    this.adaptTimer += dt;
-    if (this.adaptTimer < 1.1) return;
-    const avg = this.perfAcc / Math.max(1, this.perfFrames);
-    this.adaptTimer = 0;
-    this.perfAcc = 0;
-    this.perfFrames = 0;
-    let next = this.renderScale;
-    if (avg > 1 / 38 && next > 0.68) next = Math.max(0.68, next - 0.06);
-    else if (avg < 1 / 56 && next < 1) next = Math.min(1, next + 0.03);
-    if (Math.abs(next - this.renderScale) > 0.001) {
-      this.renderScale = next;
-      this.applyPixelRatio();
-      this.composer?.setSize(window.innerWidth, window.innerHeight);
-    }
   }
 
   render() {
