@@ -29,6 +29,7 @@ import { Player } from '../world/Player.js';
 import { AI } from '../ai/AI.js';
 import { ReplaySystem } from './Replay.js';
 import { ChallengeMode } from './ChallengeMode.js';
+import { ShotMeter } from '../world/ShotMeter.js';
 
 const BEST_FT = ['PG', 'SG', 'SF'];
 
@@ -75,6 +76,7 @@ export class Game {
     this.ball = new Ball(this.scene, this.factory);
     this.ball.reset(new THREE.Vector3(0, 1.2, 0));
     this.ball.mesh.visible = false;
+    this.shotMeter = new ShotMeter(this.scene);
 
     this.ai = new AI(this);
     this.ai.init();
@@ -416,10 +418,15 @@ export class Game {
 
     if (this.state === 'challenge' && this.challengeMode) {
       this.challengeMode.update(dt);
+      this.shotMeter?.update(dt, this.controlled);
       this.updateArenaMood(dt);
       return;
     }
-    if (this.state === 'challengeEnd') return;
+    if (this.state === 'challengeEnd') {
+      this.shotMeter?.hide();
+      return;
+    }
+    if (this.state !== 'live') this.shotMeter?.hide();
 
     if (this.state === 'replay') {
       if (this.app.input.consume('shoot') || this.app.input.consume('pass')) {
@@ -503,6 +510,7 @@ export class Game {
     this.updateClocks(dt);
     this.updateControlFlags();
     this.updateUIExtras();
+    if (this.shotMeter?.visible) this.shotMeter.update(dt, this.controlled);
     this.replay.record(dt);
     this.maybeEndPeriod();
   }
@@ -749,7 +757,9 @@ export class Game {
     const skillPressed = this.app.input.consume('skill');
 
     if (this.charge.active) {
-      this.charge.value += dt / 1.05;
+      this.charge.value += dt / 0.72;
+      this.shotMeter.setProgress(this.charge.value);
+      this.shotMeter.update(dt, c);
       this.app.ui.setCharge(true, this.charge.value);
       if (this.app.input.wasReleased('shoot')) {
         this.releaseCharge();
@@ -817,15 +827,25 @@ export class Game {
     this.charge.value = 0;
     this.charge.player = c;
     c.charging = true;
+    // Leave the floor on the press, not only at release.
+    c.beginChargeJump();
+    this.ball.state = 'held';
+    this.shotMeter.show(c);
     this.ui?.setCharge(true, 0);
   }
 
   cancelCharge() {
+    this.shotMeter?.hide();
     if (!this.charge.active) return;
-    this.charge.player.charging = false;
+    const p = this.charge.player;
+    if (p) {
+      p.charging = false;
+      p.endChargeJump();
+    }
     this.charge.active = false;
     this.charge.value = 0;
     this.charge.player = null;
+    if (p && this.ball.owner === p && this.ball.state === 'held') this.ball.state = 'dribble';
     this.ui?.setCharge(false, 0);
   }
 
@@ -834,6 +854,7 @@ export class Game {
     const c = this.charge.player;
     const value = this.charge.value;
     c.charging = false;
+    c.endChargeJump();
     this.charge.active = false;
     this.charge.player = null;
     const center = 0.705;
@@ -845,6 +866,7 @@ export class Game {
     this.ui?.setCharge(false, 0);
     // A quick tap is a pump fake, not a horrible shot.
     if (!auto && value < 0.16) {
+      this.shotMeter?.hide();
       if (c.beginPumpFake()) {
         this.ball.state = 'held';
         this.ball.owner = c;
@@ -856,12 +878,15 @@ export class Game {
     }
     const ok = this.requestShot(c, { releaseQuality: quality });
     if (ok) {
+      this.shotMeter?.flash(quality);
       this.ui?.showShotFeedback(quality);
       if (quality > 0.8) {
         this.audio?.tone({ freq: 1180, type: 'triangle', duration: 0.1, gain: 0.035 });
         this.audio?.tone({ freq: 1760, type: 'sine', duration: 0.12, gain: 0.02, when: 0.05 });
       }
       this.logEvent('release', { player: c.name, quality: +quality.toFixed(2) });
+    } else {
+      this.shotMeter?.hide();
     }
   }
 
@@ -1077,9 +1102,20 @@ export class Game {
       // miss back toward the centre: that used to create "planned misses" that
       // crossed the rim plane dead centre and were awarded as baskets.
       const side = this.rng() < 0.5 ? -1 : 1;
-      const tz = side * rand(this.rng, 0.34, 0.72);
-      const tx = hoopX - attack * rand(this.rng, 0.12, 0.55);
-      target = new THREE.Vector3(tx, COURT.rimHeight, tz);
+      // Most misses are aimed at the backboard: the board absorbs the ball
+      // and rebounds it back toward the court instead of letting it fly out.
+      // The rest are short/side rim misses, never dead-centre.
+      const backboardMiss = this.rng() < 0.78;
+      // Aim close enough to the iron/board to actually make contact. A miss
+      // flying harmlessly past the rim is what used to sail out of bounds.
+      // Board misses cross the board face; short misses graze the front iron.
+      const tz = side * rand(this.rng, backboardMiss ? 0.08 : 0.05, backboardMiss ? 0.38 : 0.24);
+      const tx = backboardMiss
+        ? hoopX + attack * rand(this.rng, 0.36, 0.48)
+        : hoopX - attack * rand(this.rng, 0.16, 0.28);
+      // Board misses are aimed above the rim so the board catches them before
+      // the iron can deflect the ball toward the sideline.
+      target = new THREE.Vector3(tx, COURT.rimHeight + (backboardMiss ? 0.4 : 0), tz);
     }
     const flightTime =
       kind === 'dunk'
@@ -1556,7 +1592,7 @@ export class Game {
   syncHeldBallState() {
     const owner = this.ball.owner;
     if (!owner) return;
-    if (owner.action?.type === 'pumpfake') {
+    if (owner.action?.type === 'pumpfake' || owner.charging) {
       this.ball.state = 'held';
     } else if (!owner.action && this.ball.state === 'held') {
       this.ball.state = 'dribble';
@@ -2867,6 +2903,8 @@ export class Game {
     this.ai = null;
     this.challengeMode?.dispose?.();
     this.challengeMode = null;
+    this.shotMeter?.dispose?.();
+    this.shotMeter = null;
     this.replay?.dispose?.();
   }
 }

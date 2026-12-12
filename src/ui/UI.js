@@ -472,49 +472,15 @@ export class UI {
     }, 2300);
   }
 
-  showShotFeedback(quality, points) {
-    clearTimeout(this.feedbackTimer);
-    this.el.shotMeter.classList.remove('hidden');
-    this.el.meterFill.style.width = '100%';
-    const tip = this.el.meterTip;
-    tip.classList.remove('perfect', 'bad');
-    if (quality >= 0.66) {
-      tip.textContent = '完美出手 · PERFECT RELEASE';
-      tip.classList.add('perfect');
-    } else if (quality >= 0.35) {
-      tip.textContent = '出手时机不错';
-    } else {
-      tip.textContent = '出手时机不佳';
-      tip.classList.add('bad');
-    }
-    this.feedbackTimer = setTimeout(() => {
-      this.el.shotMeter.classList.add('hidden');
-    }, 900);
+  showShotFeedback(_quality, _points) {
+    // Release feedback is handled by the ring flash; no horizontal meter.
+    this.el.shotMeter?.classList.add('hidden');
   }
 
-  setCharge(active, value) {
-    if (!active) {
-      if (!this.feedbackTimer) this.el.shotMeter.classList.add('hidden');
-      return;
-    }
-    clearTimeout(this.feedbackTimer);
-    this.feedbackTimer = null;
-    this.el.shotMeter.classList.remove('hidden');
-    const pct = Math.min(100, Math.max(0, value * 100));
-    this.el.meterFill.style.width = `${pct}%`;
-    const tip = this.el.meterTip;
-    tip.classList.remove('perfect', 'bad');
-    if (value >= 0.62 && value <= 0.79) {
-      tip.textContent = '现在松开！PERFECT';
-      tip.classList.add('perfect');
-    } else if (value < 0.62) {
-      tip.textContent = '继续蓄力…';
-    } else if (value <= 0.9) {
-      tip.textContent = '稍晚了一点';
-    } else {
-      tip.textContent = '太晚了！快松手';
-      tip.classList.add('bad');
-    }
+  setCharge(_active, _value) {
+    // Charging is rendered by the in-world ring around the shooter's feet.
+    // Keep the old DOM strip hidden so there is only one shot meter.
+    this.el.shotMeter?.classList.add('hidden');
   }
 
   hideShotMeter() {

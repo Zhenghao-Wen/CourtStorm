@@ -417,18 +417,19 @@ export class Ball {
       if (sign > 0) {
         if (this.pos.x + R > boardFace && this.pos.x < boardFace + 0.3 && this.vel.x > 0) {
           this.pos.x = boardFace - R;
-          this.vel.x = -this.vel.x * 0.52;
-          this.vel.y *= 0.9;
-          this.vel.z *= 0.92;
+          // Kick the rebound back toward the lane instead of straight down.
+          this.vel.x = -Math.max(2.3, Math.abs(this.vel.x) * 0.68);
+          this.vel.y *= 0.86;
+          this.vel.z = this.vel.z * 0.7 + (0 - this.pos.z) * 0.24;
           if (this.shot) this.shot.boardHit = true;
           game?.onBoardHit?.(this);
         }
       } else {
         if (this.pos.x - R < boardFace && this.pos.x > boardFace - 0.3 && this.vel.x < 0) {
           this.pos.x = boardFace + R;
-          this.vel.x = -this.vel.x * 0.52;
-          this.vel.y *= 0.9;
-          this.vel.z *= 0.92;
+          this.vel.x = Math.max(2.3, Math.abs(this.vel.x) * 0.68);
+          this.vel.y *= 0.86;
+          this.vel.z = this.vel.z * 0.7 + (0 - this.pos.z) * 0.24;
           if (this.shot) this.shot.boardHit = true;
           game?.onBoardHit?.(this);
         }
@@ -468,6 +469,12 @@ export class Ball {
             this.vel.z -= (1 + e) * vn * nZ;
           }
           this.vel.multiplyScalar(0.975);
+          if (this.shot && !this.shot.willMake) {
+            // Favour live rebounds off the front/side iron over out-of-bounds.
+            // Push the ball back toward the lane and kill sideline drift.
+            this.vel.x = -sign * Math.max(1.7, Math.abs(this.vel.x) * 0.45);
+            this.vel.z = this.vel.z * 0.48 + (0 - this.pos.z) * 0.22;
+          }
           if (this.shot) {
             if (!this.shot.rimHit) game?.onRimHit?.(this);
             this.shot.rimHit = true;

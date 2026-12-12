@@ -281,10 +281,14 @@ async function main() {
   });
   const meter = await page.evaluate(() => ({
     active: window.__CS__.game.charge.active,
-    visible: !document.getElementById('shot-meter').classList.contains('hidden'),
+    visible: window.__CS__.game.shotMeter?.group.visible === true,
     value: window.__CS__.game.charge.value,
+    jump: window.__CS__.game.controlled?.jumpY ?? 0,
+    domHidden: document.getElementById('shot-meter').classList.contains('hidden'),
   }));
-  assert.ok(meter.active && meter.visible && meter.value > 0.2, 'shot meter should charge');
+  assert.ok(meter.active && meter.visible && meter.value > 0.55, 'faster in-world shot ring should charge');
+  assert.ok(meter.jump > 0.1, 'the shooter should already be airborne while charging');
+  assert.ok(meter.domHidden, 'the old horizontal meter should stay hidden');
   await page.screenshot({ path: path.join(OUT, 'e2e-charge.png') });
   await page.keyboard.up('Space');
   const shotState = await page.evaluate(() => {

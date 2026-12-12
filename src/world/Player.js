@@ -55,6 +55,7 @@ export class Player {
     this.teamHasBall = false;
     this.aiSpeedScale = 1;
     this.charging = false;
+    this.chargeJumping = false;
     this.contest = false;
     this.boxOut = false;
     this.chargeStance = false;
@@ -739,6 +740,19 @@ export class Player {
     this.state = 'steal';
   }
 
+  beginChargeJump() {
+    if (this.jumping) return false;
+    this.jumping = true;
+    this.jumpVel = 4.7;
+    this.chargeJumping = true;
+    this.state = 'dribble';
+    return true;
+  }
+
+  endChargeJump() {
+    this.chargeJumping = false;
+  }
+
   beginJump(kind = 'block', power = 1) {
     if (this.jumping) return;
     if (this.action && this.action.type !== 'jump') return;
@@ -826,8 +840,8 @@ export class Player {
     this.shadow.material.opacity = clamp(0.42 - air * 0.2, 0.12, 0.42);
 
     // marker
-    this.marker.visible = this.controlled;
-    if (this.controlled) {
+    this.marker.visible = this.controlled && !this.charging;
+    if (this.marker.visible) {
       this.marker.position.set(this.pos.x, 0.018, this.pos.z);
       const pulse = 1 + Math.sin(this.time * 5) * 0.05;
       this.marker.scale.setScalar(pulse);
@@ -877,6 +891,7 @@ export class Player {
       this.jumpY = 0;
       this.jumpVel = 0;
       this.jumping = false;
+      this.chargeJumping = false;
       this.landTimer = 0.2;
       if (this.action?.type === 'jump') this.action = null;
       if (this.state === 'jump') this.state = 'idle';
@@ -1043,7 +1058,7 @@ export class Player {
     const amp = clamp(speed / 5.2, 0, 1);
     const phase = this.runPhase;
     const action = this.action;
-    const dribbling = this.hasBall && this.state === 'dribble';
+    const dribbling = this.hasBall && this.state === 'dribble' && !this.charging;
 
     // Base locomotion -----------------------------------------------------
     if (speed > 0.15) {
@@ -1274,6 +1289,22 @@ export class Player {
       t.wristL.z -= side < 0 ? 0.06 : 0;
     }
 
+    // Charge wind-up ------------------------------------------------------
+    if (this.charging && !action) {
+      const gather = clamp(this.time * 8, 0, 1);
+      bodyY -= 0.02;
+      t.shoulderR.x = lerp(-0.3, -1.45, gather);
+      t.shoulderL.x = lerp(-0.3, -1.45, gather);
+      t.shoulderR.z = 0.45;
+      t.shoulderL.z = -0.45;
+      t.elbowR.x = -1.35;
+      t.elbowL.x = -1.35;
+      t.kneeR.x = 0.3;
+      t.kneeL.x = 0.3;
+      t.torso.x = 0.09;
+      t.head.x = -0.04;
+    }
+
     // Actions -------------------------------------------------------------
     if (action) {
       const p = clamp(action.t / action.duration, 0, 1);
@@ -1296,7 +1327,10 @@ export class Player {
           t.thighL.x = -0.1;
         } else {
           const jump = Math.sin(Math.PI * clamp((action.t - 0.02) / (action.duration - 0.02), 0, 1));
-          bodyY += jump * (isDunk ? 1.0 : isLayup ? 0.78 : isEuro ? 0.72 : 0.65);
+          // If the player already left the floor on the charge press, the
+          // shot animation adds only a small gather instead of a second jump.
+          const airFactor = this.jumpY > 0.12 ? 0.3 : 1;
+          bodyY += jump * (isDunk ? 1.0 : isLayup ? 0.78 : isEuro ? 0.72 : 0.65) * airFactor;
           if (isStep) {
             bodyY += jump * 0.38;
             t.torso.x -= 0.12 * ease;
