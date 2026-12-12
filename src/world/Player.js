@@ -71,6 +71,10 @@ export class Player {
     this.handleSide = 1;
     this.handleSideTarget = 1;
     this.crossoverT = 0;
+    this.dribbleVariant = 'cross';
+    this.celebrationStyle = 0;
+    this.eyeMeshes = [];
+    this.mouthMesh = null;
     this.lastDirAngle = 0;
     this.crossoverCooldown = 0;
     this.time = 0;
@@ -352,6 +356,7 @@ export class Player {
       const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 8, 6), irisMat);
       iris.position.set(side * 0.043, 0.025, 0.13);
       this.headGroup.add(iris);
+      this.eyeMeshes.push({ mesh: sclera, baseY: 1 }, { mesh: iris, baseY: 1 });
       const brow = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.008, 0.012), this.mats.hair);
       brow.position.set(side * 0.043, 0.058, 0.118);
       brow.rotation.z = side * 0.12;
@@ -363,6 +368,7 @@ export class Player {
     this.headGroup.add(nose);
     const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.008, 0.008), new THREE.MeshStandardMaterial({ color: 0x4a1f1a, roughness: 0.6 }));
     mouth.position.set(0, -0.062, 0.115);
+    this.mouthMesh = mouth;
     this.headGroup.add(mouth);
 
     if (d.headband) {
@@ -749,7 +755,8 @@ export class Player {
     this.state = 'jump';
   }
 
-  celebrate() {
+  celebrate(style = null) {
+    this.celebrationStyle = style == null ? this.number % 3 : style;
     this.action = { type: 'celebrate', t: 0, duration: 1.4, released: true };
     this.state = 'celebrate';
   }
@@ -799,6 +806,7 @@ export class Player {
       this.chargeTimer = Math.max(0, this.chargeTimer - dt);
       if (this.chargeTimer <= 0) this.chargeStance = false;
     }
+    this.updateFace(dt);
     this.updateAction(dt, game);
     this.updateMovement(dt, game);
     this.updateDribble(dt, game);
@@ -831,6 +839,17 @@ export class Player {
     this.chevron.visible = this.controlled;
     if (this.controlled) {
       this.chevron.position.set(this.pos.x, 2.55 + this.jumpY + Math.sin(this.time * 4) * 0.06, this.pos.z);
+    }
+  }
+
+  updateFace(dt) {
+    if (!this.eyeMeshes.length) return;
+    const blinkPhase = (this.time * 0.9 + this.number * 0.37) % 4.1;
+    const blink = blinkPhase < 0.1 ? 0.12 : 1;
+    for (const e of this.eyeMeshes) e.mesh.scale.y = e.baseY * blink;
+    if (this.mouthMesh) {
+      const open = this.action?.type === 'celebrate' || this.action?.type === 'shoot' || this.action?.type === 'pass';
+      this.mouthMesh.scale.y = open ? 1.7 : 1;
     }
   }
 
@@ -998,6 +1017,7 @@ export class Player {
       if (diff > 1.15 && this.crossoverCooldown <= 0) {
         this.handleSideTarget *= -1;
         this.crossoverT = 0.26;
+        this.dribbleVariant = diff > 2.25 ? 'behind' : this.number % 3 === 0 ? 'between' : 'cross';
         this.crossoverCooldown = 0.5;
       }
       this.lastDirAngle = ang;
@@ -1228,13 +1248,19 @@ export class Player {
       if (this.crossoverT > 0) {
         const k = this.crossoverT / 0.26;
         const snap = Math.sin(k * Math.PI);
-        t.torso.y += snap * 0.2;
-        t.spine.y += snap * 0.16;
-        t.hips.y -= snap * 0.14;
+        const behind = this.dribbleVariant === 'behind';
+        const between = this.dribbleVariant === 'between';
+        t.torso.y += snap * (behind ? -0.3 : 0.2);
+        t.spine.y += snap * (behind ? -0.24 : 0.16);
+        t.hips.y -= snap * (behind ? -0.08 : 0.14);
         t.head.y -= snap * 0.1;
         t.shoulderR.z += snap * 0.1 * side;
         t.shoulderL.z += snap * 0.1 * side;
-        bodyY -= snap * 0.045;
+        if (between) {
+          t.kneeR.x += snap * 0.22;
+          t.kneeL.x += snap * 0.22;
+        }
+        bodyY -= snap * (between ? 0.075 : 0.045);
       }
       t.hips.z += Math.sin(this.dribblePhase) * 0.018;
       t.spine.z += this.turnLean * 0.16;
@@ -1413,13 +1439,32 @@ export class Player {
       } else if (action.type === 'celebrate') {
         const bounce = Math.abs(Math.sin(action.t * 7));
         bodyY += bounce * 0.06;
-        t.shoulderR.x = -2.7;
-        t.shoulderL.x = -2.7;
-        t.shoulderR.z = 0.5;
-        t.shoulderL.z = -0.5;
-        t.elbowR.x = -0.4;
-        t.elbowL.x = -0.4;
-        t.head.x = -0.1;
+        if (this.celebrationStyle === 1) {
+          t.shoulderR.x = -1.15;
+          t.shoulderL.x = -1.15;
+          t.shoulderR.z = 0.45;
+          t.shoulderL.z = -0.45;
+          t.elbowR.x = -1.65;
+          t.elbowL.x = -1.65;
+          t.torso.x = 0.16;
+          t.head.x = 0.04;
+        } else if (this.celebrationStyle === 2) {
+          t.shoulderR.x = -2.15;
+          t.shoulderL.x = -2.15;
+          t.shoulderR.z = 0.8;
+          t.shoulderL.z = -0.8;
+          t.elbowR.x = -1.25;
+          t.elbowL.x = -1.25;
+          t.head.x = -0.05;
+        } else {
+          t.shoulderR.x = -2.7;
+          t.shoulderL.x = -2.7;
+          t.shoulderR.z = 0.5;
+          t.shoulderL.z = -0.5;
+          t.elbowR.x = -0.4;
+          t.elbowL.x = -0.4;
+          t.head.x = -0.1;
+        }
       } else if (action.type === 'foul') {
         t.shoulderR.x = -2.4;
         t.shoulderL.x = -2.4;
@@ -1491,10 +1536,15 @@ export class Player {
   getDribbleBallPosition(out) {
     const side = this.handleSide;
     const cross = this.crossoverT > 0 ? Math.sin((1 - this.crossoverT / 0.26) * Math.PI) : 0;
-    const localX = side * 0.31 + (this.handleSideTarget > 0 ? 0 : 0);
-    const localZ = 0.24 + Math.min(0.18, this.speed * 0.018);
+    const localX = side * 0.31;
+    let localZ = 0.24 + Math.min(0.18, this.speed * 0.018);
+    if (this.dribbleVariant === 'behind') localZ -= cross * 0.5;
+    else if (this.dribbleVariant === 'between') localZ -= cross * 0.13;
     const bounce = Math.abs(Math.sin(this.dribblePhase));
-    const y = 0.13 + bounce * (0.62 + Math.min(0.16, this.speed * 0.02)) + cross * 0.14;
+    const y =
+      0.13 +
+      bounce * (0.62 + Math.min(0.16, this.speed * 0.02)) +
+      cross * (this.dribbleVariant === 'between' ? 0.04 : 0.14);
     this.localToWorld(localX, y, localZ, out);
     return out;
   }

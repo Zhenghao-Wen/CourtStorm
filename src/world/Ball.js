@@ -137,6 +137,19 @@ export class Ball {
   // -------------------------------------------------------------------------
   // Shots
   // -------------------------------------------------------------------------
+  awardScore(game) {
+    const shot = this.shot;
+    if (!shot || shot.scored) return;
+    shot.scored = true;
+    shot.resolved = true;
+    shot.scorePending = false;
+    shot.scoredAtY = shot.scoredAtY ?? this.pos.y;
+    this.vel.x *= 0.12;
+    this.vel.z *= 0.12;
+    this.vel.y = Math.min(this.vel.y, -1.4);
+    game?.onShotScored?.(this, shot);
+  }
+
   launchShot({
     target,
     flightTime,
@@ -305,6 +318,9 @@ export class Ball {
       shot.elapsed += dt;
       // A rimmed shot gets a short roll window so a ball that clips the rim
       // and drops through can still be counted correctly.
+      if (shot.scorePending && !shot.scored && shot.elapsed >= shot.scoreAt) {
+        this.awardScore(game);
+      }
       if (
         shot.rimHit &&
         !shot.scored &&
@@ -344,31 +360,50 @@ export class Ball {
     const rimX = COURT.rimX;
     const sign = this.shot?.hoopSign ?? (this.pos.x >= 0 ? 1 : -1);
 
-    // --- score detection: the ball must actually be inside the net, not just
-    // crossing the rim plane. This keeps the scoreboard in sync with what the
-    // player sees: no points while the ball is still above/around the rim, and
-    // points for a shot that rolls through after clipping the rim.
-    const netY = rimY - 0.18;
+    // --- score detection -------------------------------------------------
+    // 1) The ball must cross the rim plane *inside* the opening. We queue the
+    //    score here (using the actual crossing point) and let the ball fall a
+    //    few centimetres into the net before updating the scoreboard, so the
+    //    points and net animation visibly match.
+    // 2) A separate roll-in sensor handles a shot that clips the iron and then
+    //    drops through the net during the rim-roll window.
+    const netY = rimY - 0.24;
     const hx = sign * rimX;
     const netHoriz = Math.hypot(this.pos.x - hx, this.pos.z);
+    const cleanRadius = COURT.rimRadius - R * 0.8;
+    const rollRadius = COURT.rimRadius - R * 0.15;
+    const shot = this.shot;
     if (
       this.state === 'shot' &&
-      this.shot &&
-      !this.shot.scored &&
+      shot &&
+      !shot.scored &&
+      !shot.scorePending &&
       this.vel.y < 0 &&
-      this.pos.y <= netY &&
-      this.pos.y > netY - 0.9 &&
-      netHoriz < COURT.rimRadius
+      prevY > rimY &&
+      this.pos.y <= rimY &&
+      netHoriz < cleanRadius
     ) {
-      this.shot.scored = true;
-      this.shot.resolved = true;
-      this.shot.scoredAtY = this.pos.y;
-      // Swish drop: kill most of the forward momentum so the ball falls
-      // through the net instead of clanging into the backboard behind it.
-      this.vel.x *= 0.12;
-      this.vel.z *= 0.12;
-      this.vel.y = Math.min(this.vel.y, -1.4);
-      game?.onShotScored?.(this, this.shot);
+      shot.scorePending = true;
+      shot.scoreAt = shot.elapsed + 0.06;
+      shot.scoredAtY = rimY;
+      shot.scoredHoriz = netHoriz;
+      shot.scoredRadius = cleanRadius;
+    }
+    if (
+      this.state === 'shot' &&
+      shot &&
+      !shot.scored &&
+      !shot.scorePending &&
+      shot.rimHit &&
+      this.vel.y < 0 &&
+      prevY > netY &&
+      this.pos.y <= netY &&
+      netHoriz < rollRadius
+    ) {
+      shot.scoredAtY = this.pos.y;
+      shot.scoredHoriz = netHoriz;
+      shot.scoredRadius = rollRadius;
+      this.awardScore(game);
     }
 
     // --- backboard collision

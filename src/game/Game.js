@@ -1073,16 +1073,12 @@ export class Game {
     if (willMake) {
       target = new THREE.Vector3(hoopX, COURT.rimHeight, 0);
     } else {
-      let mag = 0.24 + (1 - releaseQuality) * 0.32 + this.rng() * 0.16;
-      if (releaseQuality < 0.18) mag += 0.28;
-      const ang = this.rng() * TAU;
-      let tx = hoopX + Math.cos(ang) * mag * 0.9;
-      let tz = Math.sin(ang) * mag;
-      // Keep misses on the court side of the backboard so rebounds stay live
-      // instead of constantly flying out of bounds.
-      if (attack > 0) tx = Math.min(tx, hoopX + 0.12);
-      else tx = Math.max(tx, hoopX - 0.12);
-      tz = clamp(tz, -0.72, 0.72);
+      // Misses are deliberately aimed outside the rim opening. Never clamp a
+      // miss back toward the centre: that used to create "planned misses" that
+      // crossed the rim plane dead centre and were awarded as baskets.
+      const side = this.rng() < 0.5 ? -1 : 1;
+      const tz = side * rand(this.rng, 0.34, 0.72);
+      const tx = hoopX - attack * rand(this.rng, 0.12, 0.55);
       target = new THREE.Vector3(tx, COURT.rimHeight, tz);
     }
     const flightTime =
@@ -1744,6 +1740,7 @@ export class Game {
       ballY: +this.ball.pos.y.toFixed(2),
       rimY: COURT.rimHeight,
       goaltending: !!shot.goaltending,
+      ballHoriz: shot.scoredHoriz != null ? +shot.scoredHoriz.toFixed(2) : null,
     });
     // High-light replay: dunks, threes, and buzzer beaters.
     const buzzer = !!(shot.buzzer || this.clock <= 1.2 || shot.clockAtRelease <= 0.2);
