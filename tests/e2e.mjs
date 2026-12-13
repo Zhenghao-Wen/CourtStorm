@@ -287,7 +287,7 @@ async function main() {
     domHidden: document.getElementById('shot-meter').classList.contains('hidden'),
   }));
   assert.ok(meter.active && meter.visible && meter.value > 0.55, 'faster in-world shot ring should charge');
-  assert.ok(meter.jump > 0.1, 'the shooter should already be airborne while charging');
+  assert.ok(meter.jump > 0.65, 'the charge jump should be near its apex in the green window');
   assert.ok(meter.domHidden, 'the old horizontal meter should stay hidden');
   await page.screenshot({ path: path.join(OUT, 'e2e-charge.png') });
   await page.keyboard.up('Space');
@@ -314,10 +314,15 @@ async function main() {
   const pumpResult = await page.evaluate(() => {
     const cs = window.__CS__;
     cs.advance(0.1);
-    return { action: cs.game.controlled?.action?.type ?? null, shots: cs.game.stats.shots };
+    return {
+      action: cs.game.controlled?.action?.type ?? null,
+      shots: cs.game.stats.shots,
+      jump: cs.game.controlled?.jumpY ?? 0,
+    };
   });
   assert.equal(pumpResult.action, 'pumpfake', 'a quick tap should pump fake');
   assert.equal(pumpResult.shots, pump.shots, 'a pump fake must not count as a shot');
+  assert.ok(pumpResult.jump < 0.05, 'a pump fake must keep the player grounded');
   await page.evaluate(() => window.__CS__.advance(0.8));
 
   const stepback = await page.evaluate(() => {
@@ -420,9 +425,18 @@ async function main() {
     g.startInbound('home', { x: 0, z: 0 }, 'out');
     cs.advance(1.8);
     const live = g.state === 'live';
+    const oldAI = g.ai.update;
+    g.ai.update = () => {};
     const before = g.stats.shots;
     const shotBlocked = g.userShoot(1.0) === false && g.stats.shots === before;
     const required = g.inboundPassRequired;
+    const p0x = g.controlled.pos.x;
+    const p0z = g.controlled.pos.z;
+    g.controlled.input.set(1, 0);
+    cs.advance(0.45);
+    g.controlled.input.set(0, 0);
+    const moved = Math.hypot(g.controlled.pos.x - p0x, g.controlled.pos.z - p0z);
+    g.ai.update = oldAI;
     const receiver = g.teams.home.players[1];
     g.requestPass(g.controlled, receiver);
     cs.advance(0.8);
@@ -435,6 +449,7 @@ async function main() {
       live,
       shotBlocked,
       required,
+      moved,
       clearedAfterPass,
       credited: victim.stats.turnovers - beforeTO,
       teamTO: g.teams.home.turnovers,
@@ -442,6 +457,7 @@ async function main() {
   });
   assert.ok(inbound.live, 'inbound should resolve to live play');
   assert.ok(inbound.required && inbound.shotBlocked, 'inbounder must pass before shooting');
+  assert.ok(inbound.moved < 0.08, `inbounder must stay put before passing, moved ${inbound.moved}`);
   assert.ok(inbound.clearedAfterPass, 'passing in should clear the inbound restriction');
   assert.equal(inbound.credited, 1, 'turnover should be credited to a player');
   assert.ok(inbound.teamTO >= 1, 'team turnover should be recorded');
@@ -718,7 +734,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, charge meter, shot, pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, mobile touch, challenge three-point contest.');
+  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, foot ring, green-window apex jump, instant release, grounded pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass and inbounder-static rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, mobile touch, challenge three-point contest.');
 }
 
 try {

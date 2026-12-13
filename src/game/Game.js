@@ -84,7 +84,7 @@ export class Game {
     this.challengeMode = null;
     this.pendingReplay = null;
 
-    this.charge = { active: false, value: 0, player: null };
+    this.charge = { active: false, value: 0, player: null, jumpStarted: false };
     this.paintTimers = new Map();
     this.stealCooldowns = new Map();
     this.jumpCooldowns = new Map();
@@ -101,6 +101,7 @@ export class Game {
     this.alleyOopCooldown = 0;
     this.inboundPassRequired = false;
     this.inbounder = null;
+    this.inboundSpot = null;
     this.inboundCountdown = 0;
     this.fastBreak = null;
     this.deadTimer = 0;
@@ -492,6 +493,7 @@ export class Game {
     this.ai.update(dt);
     this.updatePlayerStates();
     for (const p of this.allPlayers) p.update(dt, this);
+    this.lockInbounder();
     if (this.checkGoaltending()) return;
     if (this.checkChargeFoul()) return;
     if (this.fastBreak) {
@@ -758,6 +760,13 @@ export class Game {
 
     if (this.charge.active) {
       this.charge.value += dt / 0.72;
+      // Quick taps are pump fakes and stay grounded. Once the meter is past
+      // the fake threshold, the real shot jump starts; its apex lands on the
+      // green window centre.
+      if (!this.charge.jumpStarted && this.charge.value >= 0.16) {
+        this.charge.jumpStarted = true;
+        c.beginChargeJump();
+      }
       this.shotMeter.setProgress(this.charge.value);
       this.shotMeter.update(dt, c);
       this.app.ui.setCharge(true, this.charge.value);
@@ -826,9 +835,8 @@ export class Game {
     this.charge.active = true;
     this.charge.value = 0;
     this.charge.player = c;
+    this.charge.jumpStarted = false;
     c.charging = true;
-    // Leave the floor on the press, not only at release.
-    c.beginChargeJump();
     this.ball.state = 'held';
     this.shotMeter.show(c);
     this.ui?.setCharge(true, 0);
@@ -845,6 +853,7 @@ export class Game {
     this.charge.active = false;
     this.charge.value = 0;
     this.charge.player = null;
+    this.charge.jumpStarted = false;
     if (p && this.ball.owner === p && this.ball.state === 'held') this.ball.state = 'dribble';
     this.ui?.setCharge(false, 0);
   }
@@ -857,6 +866,7 @@ export class Game {
     c.endChargeJump();
     this.charge.active = false;
     this.charge.player = null;
+    this.charge.jumpStarted = false;
     const center = 0.705;
     let quality = 1 - clamp(Math.abs(value - center) / 0.56, 0, 1);
     quality = 0.16 + quality * 0.84;
@@ -876,7 +886,7 @@ export class Game {
       }
       return;
     }
-    const ok = this.requestShot(c, { releaseQuality: quality });
+    const ok = this.requestShot(c, { releaseQuality: quality, instantRelease: true });
     if (ok) {
       this.shotMeter?.flash(quality);
       this.ui?.showShotFeedback(quality);
@@ -1132,7 +1142,7 @@ export class Game {
           ? Math.max(3.7, COURT.rimHeight + 0.65)
           : COURT.rimHeight + 1.15 + clamp(dist * 0.028, 0, 0.4);
 
-    player.beginShot(kind);
+    player.beginShot(kind, !!opts.instantRelease);
     player.action.faceAngle = Math.atan2(hoopX - player.pos.x, -player.pos.z);
     if (kind === 'eurostep') player.action.euroSide = opts.euroSide ?? (this.rng() < 0.5 ? 1 : -1);
     this.ball.state = 'held';
@@ -1372,6 +1382,7 @@ export class Game {
     if (this.inboundPassRequired && player === this.inbounder) {
       this.inboundPassRequired = false;
       this.inbounder = null;
+      this.inboundSpot = null;
       this.inboundCountdown = 0;
     }
     const receiver = data.receiver;
@@ -2017,6 +2028,14 @@ export class Game {
     }
   }
 
+  lockInbounder() {
+    if (!this.inboundPassRequired || !this.inbounder) return;
+    const p = this.inbounder;
+    if (this.inboundSpot) p.setPosition(this.inboundSpot.x, this.inboundSpot.z);
+    p.input.set(0, 0);
+    p.vel.set(0, 0, 0);
+  }
+
   startInbound(teamId, spot, reason = 'out') {
     if (this.state === 'gameover') return;
     if (this.clock <= 0) {
@@ -2046,6 +2065,7 @@ export class Game {
     // shoot before the ball is released.
     this.inboundPassRequired = true;
     this.inbounder = pg;
+    this.inboundSpot = { x: pg.pos.x, z: pg.pos.z };
     this.inboundCountdown = 5;
     this.setControlled(teamId === 'home' ? pg : this.nearestHomeDefender(pg));
     this.audio?.whistle();
@@ -2115,6 +2135,7 @@ export class Game {
       p.sprint = false;
       p.update(dt, this);
     }
+    this.lockInbounder();
     this.ball.update(dt, this);
     if (this.inboundTimer <= 0) {
       this.state = 'live';
@@ -2737,7 +2758,7 @@ export class Game {
       return;
     }
     if (this.inboundPassRequired && this.ball.owner === this.controlled) {
-      this.uiWarning = `发球 · ${this.inboundCountdown.toFixed(1)}s 内传球`;
+      this.uiWarning = `发球 · ${this.inboundCountdown.toFixed(1)}s 内传球 · 发球人不可移动`;
       return;
     }
     const paint = this.paintTimers.get(this.controlled) || 0;

@@ -85,6 +85,7 @@ export class Player {
 
     this.jumpY = 0;
     this.jumpVel = 0;
+    this.jumpGravity = 13.0;
     this.jumping = false;
     this.landTimer = 0;
     this.stamina = 1;
@@ -670,7 +671,7 @@ export class Player {
     if (this.state === 'dribble') this.state = 'idle';
   }
 
-  beginShot(kind = 'jumper') {
+  beginShot(kind = 'jumper', instant = false) {
     if (this.action) return;
     const durations = {
       jumper: 0.92,
@@ -688,13 +689,17 @@ export class Player {
       stepback: 0.56,
       eurostep: 0.44,
     };
+    const release = releases[kind] ?? 0.47;
     this.action = {
       type: 'shoot',
       kind,
-      t: 0,
+      // A charged release skips the wind-up: the player already gathered and
+      // jumped while holding the ring, so start the action at its release pose.
+      t: instant ? release : 0,
       duration: durations[kind] ?? 0.92,
-      release: releases[kind] ?? 0.47,
+      release: instant ? 0.02 : release,
       released: false,
+      instant,
       faceAngle: this.facing,
     };
     this.state = 'shoot';
@@ -743,7 +748,11 @@ export class Player {
   beginChargeJump() {
     if (this.jumping) return false;
     this.jumping = true;
-    this.jumpVel = 4.7;
+    // The jump begins at the pump-fake threshold (0.16 of the 0.72s meter,
+    // ~0.115s). With this gravity it reaches its apex at ~0.51s, exactly the
+    // centre of the green release window.
+    this.jumpGravity = 10.0;
+    this.jumpVel = 3.93;
     this.chargeJumping = true;
     this.state = 'dribble';
     return true;
@@ -757,6 +766,7 @@ export class Player {
     if (this.jumping) return;
     if (this.action && this.action.type !== 'jump') return;
     this.jumping = true;
+    this.jumpGravity = 13.0;
     this.jumpVel = 5.35 * power;
     this.action = {
       type: 'jump',
@@ -885,7 +895,7 @@ export class Player {
       this.jumpY = Math.max(0, this.jumpY - dt * 6);
       return;
     }
-    this.jumpVel -= 13.0 * dt;
+    this.jumpVel -= this.jumpGravity * dt;
     this.jumpY += this.jumpVel * dt;
     if (this.jumpY <= 0) {
       this.jumpY = 0;
@@ -899,7 +909,8 @@ export class Player {
   }
 
   updateMovement(dt, game) {
-    const locked = this.isActionLocked;
+    const inboundLocked = !!(game?.inboundPassRequired && game.inbounder === this);
+    const locked = this.isActionLocked || inboundLocked;
     const ball = game?.ball;
     let ix = this.input.x;
     let iz = this.input.y;
@@ -933,6 +944,10 @@ export class Player {
     const accel = this.accel * (locked ? 2.2 : 1);
     this.vel.x = approach(this.vel.x, desiredX, accel * dt);
     this.vel.z = approach(this.vel.z, desiredZ, accel * dt);
+    if (inboundLocked) {
+      // The inbounder must stand still until the pass is released.
+      this.vel.set(0, 0, 0);
+    }
     if (inputMag < 0.05 && !locked) {
       const fr = Math.exp(-9 * dt);
       this.vel.x *= fr;
@@ -1329,7 +1344,7 @@ export class Player {
           const jump = Math.sin(Math.PI * clamp((action.t - 0.02) / (action.duration - 0.02), 0, 1));
           // If the player already left the floor on the charge press, the
           // shot animation adds only a small gather instead of a second jump.
-          const airFactor = this.jumpY > 0.12 ? 0.3 : 1;
+          const airFactor = action.instant ? 0.08 : this.jumpY > 0.12 ? 0.3 : 1;
           bodyY += jump * (isDunk ? 1.0 : isLayup ? 0.78 : isEuro ? 0.72 : 0.65) * airFactor;
           if (isStep) {
             bodyY += jump * 0.38;
