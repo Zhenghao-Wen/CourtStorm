@@ -165,6 +165,7 @@ export class Game {
         factory: this.factory,
         rng: this.rng,
         mocap: this.app?.mocap ?? null,
+        model: this.app?.playerModel ?? null,
       });
       p.aiSpeedScale = id === 'away' ? this.difficulty.aiSpeed : 1;
       team.players.push(p);
@@ -2875,7 +2876,10 @@ export class Game {
     this.ball.shadow.material?.dispose?.();
     this.ball.trailLine.geometry?.dispose?.();
     this.ball.trailLine.material?.dispose?.();
-    for (const p of this.allPlayers) p.mocapRig?.dispose?.();
+    for (const p of this.allPlayers) {
+      p.mocapRig?.dispose?.();
+      p.visual?.dispose?.();
+    }
     this.allPlayers.length = 0;
     this.ai = null;
     this.shotMeter?.dispose?.();

@@ -16,6 +16,7 @@ import { CameraRig } from './CameraRig.js';
 import { AudioEngine } from './Audio.js';
 import { Game } from './Game.js';
 import { loadMocapSystem } from '../world/Mocap.js';
+import { loadPlayerModel } from '../world/PlayerModel.js';
 import { SETTINGS_DEFAULT, SAVE_KEY } from './constants.js';
 import { clamp } from '../utils/math.js';
 
@@ -173,7 +174,15 @@ export class App {
       console.warn('Mocap pack unavailable, falling back to procedural animation.', err);
       this.mocap = null;
     }
-    this.ui.setLoadingProgress(0.9, '正在召集球员…');
+    this.ui.setLoadingProgress(0.88, '正在加载真实球员模型…');
+    await this.nextFrame();
+    try {
+      this.playerModel = await loadPlayerModel();
+    } catch (err) {
+      console.warn('Player model unavailable, falling back to procedural body.', err);
+      this.playerModel = null;
+    }
+    this.ui.setLoadingProgress(0.93, '正在召集球员…');
     await this.nextFrame();
 
     this.audio = new AudioEngine();

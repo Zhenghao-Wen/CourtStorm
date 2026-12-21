@@ -89,6 +89,20 @@ async function main() {
   assert.ok(mocap.loaded, 'CMU mocap pack should be loaded');
   assert.ok(mocap.clips.includes('shoot') && mocap.clips.includes('dribble') && mocap.clips.includes('defense'));
   assert.equal(mocap.rigs, 10, 'every player should have a mocap retarget rig');
+  const visuals = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const players = cs.app.game.allPlayers;
+    return {
+      loaded: !!cs.app.playerModel,
+      clips: (cs.app.playerModel?.clips ?? []).map((c) => c.name),
+      visuals: players.filter((p) => p.visual).length,
+      hiddenBodies: players.filter((p) => p.visual && p.body.visible === false).length,
+    };
+  });
+  assert.ok(visuals.loaded, 'realistic basketball player model should be loaded');
+  assert.ok(visuals.clips.includes('Idle') && visuals.clips.includes('Walk') && visuals.clips.includes('Run'));
+  assert.equal(visuals.visuals, 10, 'every player should use the realistic model');
+  assert.equal(visuals.hiddenBodies, 10, 'procedural bodies should be hidden behind the realistic models');
   await page.screenshot({ path: path.join(OUT, 'e2e-menu.png') });
   await page.click('#btn-howto');
   assert.ok(await page.isVisible('#panel-howto'));
@@ -107,11 +121,13 @@ async function main() {
     shoeTone: window.__CS__.app.settings.shoeTone,
     jersey: window.__CS__.app.game.teams.home.players[0].mats.jersey.color.getHexString(),
     shoe: window.__CS__.app.game.teams.home.players[0].mats.shoe.color.getHexString(),
+    modelKit: window.__CS__.app.game.teams.home.players[0].visual?.materials.Kit_Purple?.color.getHexString(),
   }));
   assert.equal(appearance.kitHome, 1);
   assert.equal(appearance.shoeTone, 2);
   assert.equal(appearance.jersey, '141a24');
   assert.equal(appearance.shoe, 'b8ff3a');
+  assert.equal(appearance.modelKit, '141a24');
   await page.evaluate(() => {
     document.querySelector('[data-setting="kitHome"] [data-value="0"]').click();
     document.querySelector('[data-setting="shoeTone"] [data-value="0"]').click();
@@ -226,6 +242,14 @@ async function main() {
   st = await page.evaluate(() => window.__CS__.getState());
   const afterX = st.players.find((p) => p.name === '陈昊').x;
   assert.ok(afterX > beforeX + 1, 'WASD screen-up should advance the ball-handler');
+  const nativeWalk = await page.evaluate(() => {
+    const g = window.__CS__.game;
+    const p = g.teams.home.players.find((q) => q !== g.controlled && !q.hasBall && !q.action);
+    return { found: !!p, model: !!p?.visual, native: !!p?.visual?.nativeActive, key: p?.visual?.nativeKey };
+  });
+  assert.ok(nativeWalk.found && nativeWalk.model, 'off-ball player should have the realistic model');
+  assert.ok(nativeWalk.native, 'off-ball locomotion should use the native realistic Walk/Run clips');
+  assert.ok(['Idle', 'Walk', 'Run'].includes(nativeWalk.key), `unexpected native clip ${nativeWalk.key}`);
 
   // A stationary ball-handler must not slowly rotate in place.
   const spin = await page.evaluate(() => {
@@ -785,7 +809,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, foot ring, green-window apex jump, instant release, grounded pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass and inbounder-static rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, dunk rim-hang, CMU mocap retarget, mobile touch.');
+  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, foot ring, green-window apex jump, instant release, grounded pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass and inbounder-static rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, dunk rim-hang, realistic player models, native walk, CMU mocap retarget, mobile touch.');
 }
 
 try {

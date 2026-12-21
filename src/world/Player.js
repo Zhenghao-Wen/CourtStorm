@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { COURT, TEAMS, COLORS } from '../game/constants.js';
 import { MocapRig } from './Mocap.js';
+import { PlayerVisual } from './PlayerModel.js';
 import {
   clamp,
   damp,
@@ -27,7 +28,7 @@ function approach(current, target, maxDelta) {
 }
 
 export class Player {
-  constructor({ scene, team, data, index, factory, rng, mocap = null }) {
+  constructor({ scene, team, data, index, factory, rng, mocap = null, model = null }) {
     this.scene = scene;
     this.team = team;
     this.data = data;
@@ -38,8 +39,12 @@ export class Player {
     this.attrs = data;
     this.rng = rng;
     this.mocapSource = mocap;
+    this.modelSource = model;
     this.mocapRig = null;
+    this.visual = null;
     this.mocapActive = false;
+    this.kit = null;
+    this.shoeColor = null;
     this.isUser = false;
     this.factory = factory;
 
@@ -128,6 +133,7 @@ export class Player {
     const skinTone = SKIN_TONES[d.skin ?? 1];
     const hairTone = HAIR_TONES[d.hair ?? 0];
     this.skinColor = skinTone;
+    this.hairTone = hairTone;
     const fabric = this.factory.createFabricBump();
 
     this.mats = {
@@ -197,6 +203,7 @@ export class Player {
     };
     addClothSway(this.mats.jersey, 'jersey');
 
+    this.shoeColor = this.mats.shoe.color.getHex();
     const capsule = (r, len, radial = 10) => new THREE.CapsuleGeometry(r, len, 5, radial);
 
     this.body = new THREE.Group();
@@ -636,6 +643,7 @@ export class Player {
     this.chevron.visible = false;
     this.scene.add(this.chevron);
     this.initMocap();
+    if (this.modelSource) this.visual = new PlayerVisual(this.modelSource, this);
   }
 
   // -------------------------------------------------------------------------
@@ -826,6 +834,8 @@ export class Player {
     this.mats.shorts.color.setHex(kit.shorts);
     this.mats.trim.color.setHex(kit.trim);
     if (shoeColor != null) this.mats.shoe.color.setHex(shoeColor);
+    this.kit = kit;
+    this.visual?.setKit(kit, shoeColor);
   }
 
   setContest(value) {
@@ -881,6 +891,7 @@ export class Player {
     this.root.updateWorldMatrix(true, true);
     this.mocapActive = false;
     if (this.mocapRig) this.mocapRig.update(this, game, dt);
+    this.visual?.update(game, dt);
 
     // shadow
     this.shadow.position.set(this.pos.x, 0.011, this.pos.z);
