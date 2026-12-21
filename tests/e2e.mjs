@@ -299,7 +299,7 @@ async function main() {
   assert.ok(meter.active && meter.visible && meter.value > 0.55, 'faster in-world shot ring should charge');
   assert.ok(meter.jump > 0.65, 'the charge jump should be near its apex in the green window');
   assert.ok(meter.domHidden, 'the old horizontal meter should stay hidden');
-  assert.equal(meter.mimed, 'shoot', 'charging should use the mocap jump-shot pose');
+  assert.notEqual(meter.mimed, 'shoot', 'charging uses the procedural shooting pocket');
   await page.screenshot({ path: path.join(OUT, 'e2e-charge.png') });
   await page.keyboard.up('Space');
   const shotState = await page.evaluate(() => {
@@ -308,10 +308,16 @@ async function main() {
     cs.advance(0.15);
     cs.app.ui.updateHUD(cs.game);
     cs.app.render();
-    return { shots: cs.game.stats.shots - before, action: cs.game.controlled?.action?.type };
+    return {
+      shots: cs.game.stats.shots - before,
+      action: cs.game.controlled?.action?.type,
+      mocap: cs.game.controlled?.mocapRig?.currentKey,
+      mocapActive: cs.game.controlled?.mocapActive,
+    };
   });
   assert.equal(shotState.shots, 1, 'releasing shoot should register one field-goal attempt');
   assert.equal(shotState.action, 'shoot');
+  assert.equal(shotState.mocap, 'shoot', 'released shot should use the mocap jump-shot leg motion');
   await step(3.0);
 
   // ---- pump fake / step-back / replay --------------------------------------

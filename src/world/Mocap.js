@@ -182,12 +182,19 @@ export class MocapRig {
       if (action.kind === 'layup' || action.kind === 'eurostep') {
         return { key: 'layup', time: 2.9 + p * 1.15, bodyFromSource: false };
       }
-      return { key: 'shoot', time: 2.9 + p * 1.0, bodyFromSource: false };
+      // Keep the jump-shot follow-through at its high release pose. A charged
+      // release starts the action at its release frame; uncharged AI shots
+      // ramp up to it. This avoids an early one-arm drop while still airborne.
+      const pRelease = action.instant ? 0.51 : action.release / Math.max(0.001, action.duration);
+      const end = 3.65;
+      const targetAtRelease = 3.41;
+      const start = targetAtRelease - ((end - targetAtRelease) * pRelease) / Math.max(0.001, 1 - pRelease);
+      return { key: 'shoot', time: start + p * (end - start), bodyFromSource: false };
     }
-    if (player.charging && game.charge?.player === player) {
-      const t = 2.95 + clamp(game.charge.value / 0.705, 0, 1) * 0.45;
-      return { key: 'shoot', time: t, bodyFromSource: false };
-    }
+    // The charge/gather pose stays procedural: it is timed to the green-window
+    // jump and keeps the ball in a normal shooting pocket. Mocap takes over at
+    // release for the real jump-shot follow-through.
+    if (player.charging && game.charge?.player === player) return null;
     if (player.hasBall && player.state === 'dribble') {
       const forward = player.vel.x * Math.sin(player.facing) + player.vel.z * Math.cos(player.facing);
       return {
@@ -208,12 +215,14 @@ export class MocapRig {
     return { key: 'idle', rate: 1, bodyFromSource: true };
   }
 
-  apply(player, pose, torsoQ, weight, bodyOffset) {
+  apply(player, pose, torsoQ, weight, bodyOffset, armMocap = true, torsoMocap = true) {
     const rootQ = player.root.getWorldQuaternion(new THREE.Quaternion());
-    player.hips.quaternion.slerp(_q2.identity(), weight);
-    player.spine.quaternion.slerp(torsoQ, weight);
-    player.torso.quaternion.slerp(_q2.identity(), weight);
-    player.root.updateWorldMatrix(true, true);
+    if (torsoMocap) {
+      player.hips.quaternion.slerp(_q2.identity(), weight);
+      player.spine.quaternion.slerp(torsoQ, weight);
+      player.torso.quaternion.slerp(_q2.identity(), weight);
+      player.root.updateWorldMatrix(true, true);
+    }
 
     const applyDir = (group, dir, w) => {
       const parentQ = group.parent.getWorldQuaternion(new THREE.Quaternion());
@@ -223,12 +232,14 @@ export class MocapRig {
       group.updateWorldMatrix(true, true);
     };
 
-    applyDir(player.armR.shoulder, pose.shoulderR, weight);
-    applyDir(player.armR.elbow, pose.elbowR, weight);
-    applyDir(player.armR.hand, pose.wristR, weight);
-    applyDir(player.armL.shoulder, pose.shoulderL, weight);
-    applyDir(player.armL.elbow, pose.elbowL, weight);
-    applyDir(player.armL.hand, pose.wristL, weight);
+    if (armMocap) {
+      applyDir(player.armR.shoulder, pose.shoulderR, weight);
+      applyDir(player.armR.elbow, pose.elbowR, weight);
+      applyDir(player.armR.hand, pose.wristR, weight);
+      applyDir(player.armL.shoulder, pose.shoulderL, weight);
+      applyDir(player.armL.elbow, pose.elbowL, weight);
+      applyDir(player.armL.hand, pose.wristL, weight);
+    }
 
     applyDir(player.legR.hip, pose.hipR, weight);
     applyDir(player.legR.knee, pose.kneeR, weight);
@@ -273,7 +284,10 @@ export class MocapRig {
     if (choice.bodyFromSource) {
       bodyOffset = clamp(this.rootY - 1.0, -0.32, 0.2);
     }
-    this.apply(player, pose, torsoQ, this.weight, bodyOffset);
+    // Jumpshots keep the procedural two-hand shooting arms for a cleaner
+    // release/follow-through silhouette; mocap still drives torso and legs.
+    const fullShot = choice.key !== 'shoot';
+    this.apply(player, pose, torsoQ, this.weight, bodyOffset, fullShot, fullShot);
     player.mocapActive = true;
     return true;
   }

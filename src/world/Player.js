@@ -1356,12 +1356,12 @@ export class Player {
     if (this.charging && !action) {
       const gather = clamp(this.time * 8, 0, 1);
       bodyY -= 0.02;
-      t.shoulderR.x = lerp(-0.3, -1.45, gather);
-      t.shoulderL.x = lerp(-0.3, -1.45, gather);
-      t.shoulderR.z = 0.45;
-      t.shoulderL.z = -0.45;
-      t.elbowR.x = -1.35;
-      t.elbowL.x = -1.35;
+      t.shoulderR.x = lerp(-0.25, -1.62, gather);
+      t.shoulderL.x = lerp(-0.25, -1.62, gather);
+      t.shoulderR.z = 0.4;
+      t.shoulderL.z = -0.4;
+      t.elbowR.x = -1.5;
+      t.elbowL.x = -1.5;
       t.kneeR.x = 0.3;
       t.kneeL.x = 0.3;
       t.torso.x = 0.09;
@@ -1673,6 +1673,16 @@ export class Player {
   }
 
   getHeldBallPosition(out) {
+    if (this.charging) {
+      // Hold the ball between both hands in the shooting pocket.
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      this.armL.anchor.getWorldPosition(a);
+      this.armR.anchor.getWorldPosition(b);
+      out.copy(a).lerp(b, 0.5);
+      out.y += 0.03;
+      return out;
+    }
     if (this.action?.type === 'shoot') {
       const kind = this.action.kind;
       const rp = clamp(this.action.t / this.action.release, 0, 1);
