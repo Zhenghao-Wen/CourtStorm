@@ -124,7 +124,6 @@
         <div class="menu-topbar">
           <div class="brand-mini"><span class="bolt">⚡</span> COURTSTORM</div>
           <div class="menu-top-actions">
-            <button class="ghost-btn" id="btn-challenges">挑战模式</button>
             <button class="ghost-btn" id="btn-appearance">外观定制</button>
             <button class="ghost-btn" id="btn-howto">操作说明</button>
             <button class="ghost-btn" id="btn-about">开源协议</button>
@@ -268,32 +267,6 @@
           </div>
         </div>
 
-        <!-- Challenge overlay -->
-        <div id="panel-challenge" class="menu-panel hidden">
-          <div class="panel-inner glass challenge-panel">
-            <h2>挑战模式</h2>
-            <p class="appearance-sub">单人或单挑挑战，不计入常规比赛战绩。选择一项开始。</p>
-            <div class="challenge-cards">
-              <button class="challenge-card" data-challenge="three">
-                <span class="challenge-icon">3P</span>
-                <b>三分大赛</b>
-                <span>60 秒 · 五个三分点 · 无防守</span>
-              </button>
-              <button class="challenge-card" data-challenge="dunk">
-                <span class="challenge-icon">DUNK</span>
-                <b>扣篮大赛</b>
-                <span>45 秒 / 5 次机会 · 冲刺扣篮</span>
-              </button>
-              <button class="challenge-card" data-challenge="one">
-                <span class="challenge-icon">1V1</span>
-                <b>1v1 单挑</b>
-                <span>60 秒 · 先得 11 分 · 一名防守者</span>
-              </button>
-            </div>
-            <button class="close-btn" data-close="panel-challenge">关闭</button>
-          </div>
-        </div>
-
         <!-- Appearance overlay -->
         <div id="panel-appearance" class="menu-panel hidden">
           <div class="panel-inner glass appearance-panel">
@@ -339,9 +312,10 @@
         <div id="panel-about" class="menu-panel hidden">
           <div class="panel-inner glass">
             <h2>COURTSTORM · 风暴篮球</h2>
-            <p>一个完全使用 HTML、JavaScript 与 <b>Three.js</b> 构建的 5v5 俯视篮球游戏。球场、球员、观众、贴图与音效全部在运行时程序化生成，没有任何外部美术或音频素材。</p>
+            <p>一个使用 HTML、JavaScript 与 <b>Three.js</b> 构建的 5v5 第三人称篮球游戏。球场、球员外观、观众、贴图与音效均由程序或 Canvas 生成；运球、跑动、防守、跳投和上篮姿态使用 <b>CMU 动作捕捉数据</b>重定向到程序化球员骨架。</p>
             <p>代码以 <b>MIT License</b> 开源。你可以自由使用、修改、分发，保留版权声明即可。</p>
-            <p class="muted">技术栈：Three.js · Web Audio API · 程序化骨骼动画 · 自定义篮球物理 · Vite</p>
+            <p class="muted">动捕数据：CMU Graphics Lab Motion Capture Database（mocap.cs.cmu.edu），GLB 适配：codepawl/cmu-mocap-glb。数据免费用于研究与商业产品，但不得直接转售数据本身。</p>
+            <p class="muted">技术栈：Three.js · Web Audio API · CMU Mocap Retargeting · 程序化骨骼 · 自定义篮球物理 · Vite</p>
             <button class="close-btn" data-close="panel-about">关闭</button>
           </div>
         </div>
@@ -409,34 +383,6 @@
         <div class="replay-bottom">
           <div class="replay-progress"><div id="replay-progress"></div></div>
           <button id="btn-skip-replay" class="replay-skip">跳过回放 · SPACE</button>
-        </div>
-      </div>
-
-      <!-- ================= CHALLENGE HUD ================= -->
-      <div id="challenge-hud" class="challenge-hud hidden">
-        <div class="challenge-top">
-          <div class="challenge-mode-wrap"><span class="challenge-kicker">CHALLENGE</span><b id="challenge-mode">三分大赛</b></div>
-          <div class="challenge-timer" id="challenge-timer">60.0</div>
-          <button id="btn-challenge-exit" class="challenge-exit">退出</button>
-        </div>
-        <div class="challenge-scoreline">
-          <span id="challenge-score">0</span>
-          <span id="challenge-attempts">0 / 0</span>
-        </div>
-        <div class="challenge-hint" id="challenge-hint"></div>
-      </div>
-
-      <!-- ================= CHALLENGE END ================= -->
-      <div id="screen-challenge-end" class="screen end-screen hidden">
-        <div class="end-panel glass">
-          <div class="end-kicker">CHALLENGE COMPLETE</div>
-          <h2 id="challenge-end-title">三分大赛结束</h2>
-          <div class="end-score" id="challenge-end-score">0</div>
-          <div class="end-mvp" id="challenge-end-detail"></div>
-          <div class="end-actions">
-            <button id="btn-challenge-retry" class="primary-btn">再来一次</button>
-            <button id="btn-challenge-menu" class="secondary-btn">返回菜单</button>
-          </div>
         </div>
       </div>
 

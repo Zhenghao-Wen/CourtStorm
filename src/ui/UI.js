@@ -74,16 +74,6 @@ export class UI {
       touchBlock: document.querySelector('.touch-btn.block'),
       pauseScore: $('pause-score'),
       pauseBoxscore: $('pause-boxscore'),
-      challengeHud: $('challenge-hud'),
-      challengeMode: $('challenge-mode'),
-      challengeTimer: $('challenge-timer'),
-      challengeScore: $('challenge-score'),
-      challengeAttempts: $('challenge-attempts'),
-      challengeHint: $('challenge-hint'),
-      challengeEnd: $('screen-challenge-end'),
-      challengeEndTitle: $('challenge-end-title'),
-      challengeEndScore: $('challenge-end-score'),
-      challengeEndDetail: $('challenge-end-detail'),
       breakKicker: $('break-kicker'),
       breakTitle: $('break-title'),
       breakScore: $('break-score'),
@@ -102,18 +92,6 @@ export class UI {
       this.app.audio.uiClick();
       this.app.startGame();
     });
-    $('btn-challenges').addEventListener('click', () => this.togglePanel('panel-challenge'));
-    for (const card of document.querySelectorAll('[data-challenge]')) {
-      card.addEventListener('click', () => {
-        this.togglePanel('panel-challenge');
-        this.app.startChallenge(card.dataset.challenge);
-      });
-    }
-    $('btn-challenge-exit').addEventListener('click', () => this.app.quitToMenu());
-    $('btn-challenge-retry').addEventListener('click', () =>
-      this.app.startChallenge(this.app.challengeType || 'three')
-    );
-    $('btn-challenge-menu').addEventListener('click', () => this.app.quitToMenu());
     $('btn-howto').addEventListener('click', () => this.togglePanel('panel-howto'));
     $('btn-about').addEventListener('click', () => this.togglePanel('panel-about'));
     $('btn-appearance').addEventListener('click', () => this.togglePanel('panel-appearance'));
@@ -212,8 +190,6 @@ export class UI {
     this.hidePause();
     this.hideBreak();
     this.hideEnd();
-    this.hideChallengeHud();
-    this.hideChallengeEnd();
     this.el.touch.classList.add('hidden');
   }
 
@@ -375,55 +351,6 @@ export class UI {
       <tbody>${rows.join('')}</tbody>
     `;
     this.el.boxscore.parentElement.scrollTop = 0;
-  }
-
-  showChallengeHud(snapshot) {
-    if (!this.el.challengeHud) return;
-    this.el.challengeHud.classList.remove('hidden');
-    this.updateChallengeHud(snapshot);
-  }
-
-  updateChallengeHud(snapshot) {
-    if (!snapshot || !this.el.challengeHud) return;
-    const isOne = snapshot.type === 'one';
-    this.el.challengeMode.textContent = snapshot.label;
-    this.el.challengeTimer.textContent = Math.max(0, snapshot.timeLeft).toFixed(1);
-    this.el.challengeScore.textContent = String(snapshot.score ?? 0);
-    if (snapshot.type === 'three' || snapshot.type === 'dunk') {
-      this.el.challengeAttempts.textContent = `命中 ${snapshot.makes} / 出手 ${snapshot.attempts}`;
-    } else {
-      this.el.challengeAttempts.textContent = `目标 ${snapshot.target} 分`;
-    }
-    this.el.challengeHint.textContent = snapshot.hint || '';
-    this.el.challengeHud.classList.toggle('challenge-finished', !!snapshot.finished);
-  }
-
-  hideChallengeHud() {
-    this.el.challengeHud?.classList.add('hidden');
-  }
-
-  showChallengeEnd(result) {
-    this.hideChallengeHud();
-    this.el.challengeEnd.classList.remove('hidden');
-    this.el.challengeEndTitle.textContent = `${result.label}结束`;
-    this.el.challengeEndScore.textContent = String(result.score ?? 0);
-    const reason =
-      result.reason === 'time'
-        ? '时间到'
-        : result.reason === 'target'
-          ? '达到目标得分'
-          : result.reason === 'attempts'
-            ? '机会用尽'
-            : '挑战完成';
-    this.el.challengeEndDetail.textContent =
-      result.type === 'three' || result.type === 'dunk'
-        ? `${reason} · 命中 ${result.makes} / 出手 ${result.attempts}`
-        : `${reason} · 得分 ${result.score} · 出手 ${result.attempts}`;
-    this.el.touch.classList.add('hidden');
-  }
-
-  hideChallengeEnd() {
-    this.el.challengeEnd?.classList.add('hidden');
   }
 
   showReplay(label = '高光回放', buzzer = false) {

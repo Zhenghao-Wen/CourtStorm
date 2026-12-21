@@ -80,6 +80,15 @@ async function main() {
   // ---- menu -----------------------------------------------------------------
   assert.ok(await page.isVisible('#screen-menu'));
   assert.ok(await page.isVisible('#btn-start'));
+  assert.equal(await page.evaluate(() => !!document.getElementById('btn-challenges') || !!document.getElementById('panel-challenge')), false);
+  const mocap = await page.evaluate(() => ({
+    loaded: !!window.__CS__.app.mocap,
+    clips: Object.keys(window.__CS__.app.mocap?.clips ?? {}),
+    rigs: window.__CS__.app.game.allPlayers.filter((p) => p.mocapRig).length,
+  }));
+  assert.ok(mocap.loaded, 'CMU mocap pack should be loaded');
+  assert.ok(mocap.clips.includes('shoot') && mocap.clips.includes('dribble') && mocap.clips.includes('defense'));
+  assert.equal(mocap.rigs, 10, 'every player should have a mocap retarget rig');
   await page.screenshot({ path: path.join(OUT, 'e2e-menu.png') });
   await page.click('#btn-howto');
   assert.ok(await page.isVisible('#panel-howto'));
@@ -284,11 +293,13 @@ async function main() {
     visible: window.__CS__.game.shotMeter?.group.visible === true,
     value: window.__CS__.game.charge.value,
     jump: window.__CS__.game.controlled?.jumpY ?? 0,
+    mimed: window.__CS__.game.controlled?.mocapRig?.currentKey,
     domHidden: document.getElementById('shot-meter').classList.contains('hidden'),
   }));
   assert.ok(meter.active && meter.visible && meter.value > 0.55, 'faster in-world shot ring should charge');
   assert.ok(meter.jump > 0.65, 'the charge jump should be near its apex in the green window');
   assert.ok(meter.domHidden, 'the old horizontal meter should stay hidden');
+  assert.equal(meter.mimed, 'shoot', 'charging should use the mocap jump-shot pose');
   await page.screenshot({ path: path.join(OUT, 'e2e-charge.png') });
   await page.keyboard.up('Space');
   const shotState = await page.evaluate(() => {
@@ -532,6 +543,68 @@ async function main() {
     '5-second inbound should turn the ball over to the defense'
   );
 
+  // ---- dunk hang animation -------------------------------------------------
+  const dunk = await page.evaluate(() => {
+    const cs = window.__CS__;
+    const g = cs.game;
+    const oldAI = g.ai.update;
+    const oldReplays = g.settings.replays;
+    g.ai.update = () => {};
+    g.settings.replays = false;
+    g.pendingReplay = null;
+    g.pendingInbound = null;
+    g.pendingFreeThrows = null;
+    g.inboundPassRequired = false;
+    g.inbounder = null;
+    g.state = 'live';
+    g.clock = 100;
+    g.quarter = 1;
+    g.possession = 'home';
+    g.allPlayers.forEach((p, i) => {
+      p.action = null;
+      p.pendingShot = null;
+      p.pendingPass = null;
+      p.pendingSteal = null;
+      p.charging = false;
+      p.jumping = false;
+      p.jumpY = 0;
+      p.vel.set(0, 0, 0);
+      p.input.set(0, 0);
+      if (p !== g.teams.home.players[3]) p.setPosition(-11 + (i % 3) * 1.4, 4.5 + (i % 4));
+    });
+    const p = g.teams.home.players[3];
+    p.setPosition(11.55, 0);
+    p.faceToward(12.75, 0, true);
+    g.ball.reset(new (g.ball.pos.constructor)(11.55, 1.2, 0));
+    g.ball.giveTo(p);
+    g.ball.state = 'dribble';
+    g.setControlled(p);
+    g.updatePlayerFlags();
+    g.rng = () => 0.01;
+    const ok = g.requestShot(p, { kind: 'dunk', releaseQuality: 1.0 });
+    g.rng = Math.random;
+    cs.advance(1.45);
+    const result = {
+      ok,
+      action: p.action?.type ?? null,
+      state: g.state,
+      x: +p.pos.x.toFixed(2),
+      z: +p.pos.z.toFixed(2),
+      jumpY: +p.jumpY.toFixed(2),
+      bodyY: +p.body.position.y.toFixed(2),
+    };
+    g.ai.update = oldAI;
+    g.settings.replays = oldReplays;
+    cs.app.render();
+    return result;
+  });
+  assert.ok(dunk.ok, 'dunk shot should start');
+  assert.equal(dunk.state, 'scored');
+  assert.equal(dunk.action, 'dunkHang');
+  assert.ok(dunk.x > 11.8, `dunk hang should move the player to the rim, x=${dunk.x}`);
+  assert.ok(dunk.bodyY > 0.35, `dunk hang body should be off the floor, bodyY=${dunk.bodyY}`);
+  await page.screenshot({ path: path.join(OUT, 'e2e-dunk-hang.png') });
+
   // ---- free throws ---------------------------------------------------------
   const ft = await page.evaluate(() => {
     const cs = window.__CS__;
@@ -675,34 +748,6 @@ async function main() {
   assert.equal(ai.badShots.length, 0, `AI should not shoot from logo range: ${JSON.stringify(ai.badShots)}`);
   assert.equal(ai.earlyScores.length, 0, 'scoreboard should update only after the ball is below the rim');
 
-  // ---- challenge mode ------------------------------------------------------
-  const challenge = await page.evaluate(() => {
-    const cs = window.__CS__;
-    cs.app.startChallenge('three');
-    const g = cs.game;
-    g.rng = () => 0.01;
-    g.userShoot(1.0);
-    cs.advance(2.2);
-    const cm = g.challengeMode;
-    const hud = !document.getElementById('challenge-hud').classList.contains('hidden');
-    const before = { attempts: cm.ch.attempts, makes: cm.ch.makes, score: cm.ch.score };
-    cm.ch.timeLeft = 0.1;
-    cs.advance(0.3);
-    return {
-      hud,
-      before,
-      state: g.state,
-      endVisible: !document.getElementById('screen-challenge-end').classList.contains('hidden'),
-      hudHidden: document.getElementById('challenge-hud').classList.contains('hidden'),
-      title: document.getElementById('challenge-end-title').textContent,
-    };
-  });
-  assert.ok(challenge.hud, 'challenge HUD should be visible');
-  assert.ok(challenge.before.attempts >= 1, 'challenge shot should count as an attempt');
-  assert.ok(challenge.before.makes >= 1, 'forced challenge shot should score');
-  assert.equal(challenge.state, 'challengeEnd');
-  assert.ok(challenge.endVisible && challenge.hudHidden);
-  assert.ok(challenge.title.includes('三分'));
   await page.close();
 
   // ---- mobile / touch ------------------------------------------------------
@@ -734,7 +779,7 @@ async function main() {
     console.error('Runtime errors:', errors.slice(0, 10));
     throw new Error(`${errors.length} runtime errors`);
   }
-  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, foot ring, green-window apex jump, instant release, grounded pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass and inbounder-static rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, mobile touch, challenge three-point contest.');
+  console.log('E2E PASS — menu, appearance presets, halftime show, tip-off, third-person movement, foot ring, green-window apex jump, instant release, grounded pump fake, step-back, pass, replay + skip, post-game highlight, pause stats with TO/+-, inbound-pass and inbounder-static rule, net-synced scoring, defense contest/box-out/charge, 5s inbound, AI shot-range guard, free throws, quarter break, box score, dunk rim-hang, CMU mocap retarget, mobile touch.');
 }
 
 try {

@@ -15,6 +15,7 @@ import { Input } from './Input.js';
 import { CameraRig } from './CameraRig.js';
 import { AudioEngine } from './Audio.js';
 import { Game } from './Game.js';
+import { loadMocapSystem } from '../world/Mocap.js';
 import { SETTINGS_DEFAULT, SAVE_KEY } from './constants.js';
 import { clamp } from '../utils/math.js';
 
@@ -76,7 +77,6 @@ export class App {
     this.attract = true;
     this.lastHudUpdate = 0;
     this.game = null;
-    this.challengeType = null;
     this.ready = false;
     this.debug = new URLSearchParams(location.search).has('debug');
     this.fpsSamples = [];
@@ -163,7 +163,17 @@ export class App {
     await this.nextFrame();
 
     this.arena = new Arena(this.scene, this.factory);
-    this.ui.setLoadingProgress(0.72, '正在召集球员…');
+    this.ui.setLoadingProgress(0.72, '正在加载 CMU 篮球动捕动作…');
+    await this.nextFrame();
+    try {
+      this.mocap = await loadMocapSystem((p) => {
+        this.ui.setLoadingProgress(0.72 + p * 0.16, '正在加载 CMU 篮球动捕动作…');
+      });
+    } catch (err) {
+      console.warn('Mocap pack unavailable, falling back to procedural animation.', err);
+      this.mocap = null;
+    }
+    this.ui.setLoadingProgress(0.9, '正在召集球员…');
     await this.nextFrame();
 
     this.audio = new AudioEngine();
@@ -419,8 +429,6 @@ export class App {
     this.attract = true;
     this.arena.jumboGroup.visible = true;
     this.cameraRig.setMode('intro');
-    this.ui.hideChallengeHud();
-    this.ui.hideChallengeEnd();
     this.ui.showMenu();
     this.ui.hideHUD();
     this.ui.setTouchVisible(false);
@@ -433,14 +441,11 @@ export class App {
     this.audio.init();
     this.attract = false;
     this.paused = false;
-    this.challengeType = null;
     const seed = (Date.now() ^ 0x9e3779b9) >>> 0;
     this.game = new Game(this, { settings: this.settings, seed });
     this.game.start();
     this.arena.jumboGroup.visible = false;
     this.ui.hideMenu();
-    this.ui.hideChallengeEnd();
-    this.ui.hideChallengeHud();
     this.ui.showHUD();
     this.ui.hidePause();
     this.ui.hideBreak();
@@ -452,32 +457,6 @@ export class App {
     this.ui.last = {};
   }
 
-  startChallenge(type) {
-    if (!['three', 'dunk', 'one'].includes(type)) return;
-    this.arena?.stopHalftimeShow?.();
-    if (this.game) this.game.dispose();
-    this.audio.init();
-    this.attract = false;
-    this.paused = false;
-    this.challengeType = type;
-    const seed = (Date.now() ^ 0x9e3779b9) >>> 0;
-    this.game = new Game(this, { settings: this.settings, seed });
-    this.game.startChallenge(type);
-    this.arena.jumboGroup.visible = true;
-    this.ui.hideMenu();
-    this.ui.hideHUD();
-    this.ui.hidePause();
-    this.ui.hideBreak();
-    this.ui.hideEnd();
-    this.ui.hideReplay();
-    this.ui.hideChallengeEnd();
-    this.ui.showChallengeHud(this.game.challengeMode.snapshot());
-    this.ui.setTouchVisible(this.shouldShowTouch());
-    this.cameraRig.setMode('third');
-    this.cameraRig.focus.set(0, 0, 0);
-    this.ui.last = {};
-  }
-
   quitToMenu() {
     this.audio.uiClick();
     this.createAttractGame();
@@ -485,7 +464,6 @@ export class App {
 
   togglePause(force) {
     if (this.attract || !this.game) return;
-    if (this.game.challengeMode) return;
     if (['gameover', 'quarterBreak', 'replay'].includes(this.game.state)) return;
     const next = force === undefined ? !this.paused : force;
     if (next === this.paused) return;
@@ -576,11 +554,7 @@ export class App {
     this.lastHudUpdate += dt;
     if (this.lastHudUpdate > 0.08) {
       this.lastHudUpdate = 0;
-      if (this.game?.challengeMode) {
-        if (this.game.state === 'challenge') {
-          this.ui.updateChallengeHud(this.game.challengeMode.snapshot());
-        }
-      } else if (!this.attract && this.game) {
+      if (!this.attract && this.game) {
         this.ui.updateHUD(this.game);
       }
     }

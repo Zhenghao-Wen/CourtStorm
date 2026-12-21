@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { COURT, TEAMS, COLORS } from '../game/constants.js';
+import { MocapRig } from './Mocap.js';
 import {
   clamp,
   damp,
@@ -26,7 +27,7 @@ function approach(current, target, maxDelta) {
 }
 
 export class Player {
-  constructor({ scene, team, data, index, factory, rng }) {
+  constructor({ scene, team, data, index, factory, rng, mocap = null }) {
     this.scene = scene;
     this.team = team;
     this.data = data;
@@ -36,6 +37,9 @@ export class Player {
     this.number = data.number;
     this.attrs = data;
     this.rng = rng;
+    this.mocapSource = mocap;
+    this.mocapRig = null;
+    this.mocapActive = false;
     this.isUser = false;
     this.factory = factory;
 
@@ -631,6 +635,7 @@ export class Player {
     this.chevron.position.y = 2.25;
     this.chevron.visible = false;
     this.scene.add(this.chevron);
+    this.initMocap();
   }
 
   // -------------------------------------------------------------------------
@@ -785,6 +790,31 @@ export class Player {
     this.state = 'celebrate';
   }
 
+  beginDunkHang(hoopSign = 1) {
+    const rimX = hoopSign * COURT.rimX;
+    const targetX = rimX - hoopSign * 0.18;
+    const startX = this.pos.x;
+    const startZ = this.pos.z;
+    this.jumpY = 0;
+    this.jumpVel = 0;
+    this.jumping = false;
+    this.chargeJumping = false;
+    this.vel.set(0, 0, 0);
+    this.action = {
+      type: 'dunkHang',
+      t: 0,
+      duration: 1.55,
+      released: true,
+      startX,
+      startZ,
+      targetX,
+      targetZ: 0,
+      faceAngle: Math.atan2(rimX - targetX, 0),
+    };
+    this.state = 'dunkHang';
+    this.faceToward(rimX, 0, true);
+  }
+
   reactFoul() {
     this.action = { type: 'foul', t: 0, duration: 1.0, released: true };
     this.state = 'foul';
@@ -820,6 +850,12 @@ export class Player {
   // -------------------------------------------------------------------------
   // Update
   // -------------------------------------------------------------------------
+  initMocap() {
+    if (this.mocapSource && !this.mocapRig) {
+      this.mocapRig = new MocapRig(this.mocapSource, this);
+    }
+  }
+
   update(dt, game) {
     this.time += dt;
     if (this.clothUniforms) {
@@ -833,6 +869,7 @@ export class Player {
     this.updateFace(dt);
     this.updateAction(dt, game);
     this.updateMovement(dt, game);
+    this.updateDunkHang(dt);
     this.updateDribble(dt, game);
     this.updateJump(dt);
     this.computePose(dt, game);
@@ -842,6 +879,8 @@ export class Player {
     this.root.rotation.y = this.facing;
     this.root.scale.setScalar(this.heightScale);
     this.root.updateWorldMatrix(true, true);
+    this.mocapActive = false;
+    if (this.mocapRig) this.mocapRig.update(this, game, dt);
 
     // shadow
     this.shadow.position.set(this.pos.x, 0.011, this.pos.z);
@@ -1025,6 +1064,15 @@ export class Player {
       7,
       dt
     );
+  }
+
+  updateDunkHang() {
+    const a = this.action;
+    if (!a || a.type !== 'dunkHang') return;
+    const u = smoothstep(clamp(a.t / 0.22, 0, 1));
+    this.pos.x = lerp(a.startX, a.targetX, u);
+    this.pos.z = lerp(a.startZ, a.targetZ, u);
+    this.vel.set(0, 0, 0);
   }
 
   updateDribble(dt, game) {
@@ -1417,6 +1465,32 @@ export class Player {
           t.elbowR.x = -0.08;
           t.elbowL.x = -0.08;
         }
+      } else if (action.type === 'dunkHang') {
+        const at = action.t;
+        const lift = smoothstep(clamp(at / 0.2, 0, 1));
+        const drop = smoothstep(clamp((at - 1.0) / 0.38, 0, 1));
+        const bodyH = 0.62 * lift * (1 - drop);
+        const sway = Math.sin(at * 3.6) * 0.045 * (1 - drop);
+        bodyY += bodyH;
+        // Two hands gripping the rim, torso and legs dangling.
+        t.shoulderR.x = -2.94;
+        t.shoulderL.x = -2.94;
+        t.shoulderR.z = 0.28;
+        t.shoulderL.z = -0.28;
+        t.elbowR.x = -0.18;
+        t.elbowL.x = -0.18;
+        t.wristR.x = -0.72;
+        t.wristL.x = -0.72;
+        t.torso.x = 0.04;
+        t.torso.z = sway;
+        t.spine.z = -sway * 0.55;
+        t.thighR.x = -0.16;
+        t.thighL.x = 0.1;
+        t.kneeR.x = 0.55;
+        t.kneeL.x = 0.45;
+        t.ankleR.x = 0.2 + Math.sin(at * 4) * 0.08;
+        t.ankleL.x = 0.2 - Math.sin(at * 4) * 0.08;
+        t.head.x = -0.16;
       } else if (action.type === 'pumpfake') {
         const up = smoothstep(clamp(action.t / 0.22, 0, 1));
         const settle = smoothstep(clamp((action.t - 0.30) / 0.25, 0, 1));
