@@ -1,8 +1,8 @@
 # COURTSTORM · 风暴篮球
 
-一款用 **HTML + Three.js + npm** 制作的 5v5 第三人称篮球对战游戏（可切换高空俯视战术视角）。你操控持球队员，用摇杆式运球、传球、投篮和抢断击溃 AI 防线；四名队友会自动跑位、挡拆、空切和冲抢篮板。球场、观众、LED 广告牌、篮球和音效在运行时**程序化生成**；球员使用 [vinish.dev](https://vinish.dev/free-3d-models/athletes) 的真实篮球运动员 GLB 模型，运球、防守、投篮和上篮姿态使用 **CMU 真人动捕数据**重定向。
+一款用 **HTML + Three.js + npm** 制作的 5v5 第三人称篮球对战游戏（可切换高空俯视战术视角）。你操控持球队员，用摇杆式运球、传球、投篮和抢断击溃 AI 防线；四名队友会自动跑位、挡拆、空切和冲抢篮板。球场、观众、LED 广告牌、篮球和音效在运行时**程序化生成**；球员外观使用 **VRoid Vivi** 二次元角色（VRM，CC0 1.0），运球、行走、防守、投篮和上篮姿态使用 **CMU 真人动捕数据**与程序化骨架驱动。
 
-**MIT License（代码）· CC BY 4.0 球员模型 · CMU Mocap 数据 · 100% 本地资源 · 无 CDN 依赖**
+**MIT License（代码）· CC0 1.0 二次元球员模型（Vivi / AvatarSample_E）· CMU Mocap 数据 · 100% 本地资源 · 无 CDN 依赖**
 
 GitHub: <https://github.com/Zhenghao-Wen/CourtStorm>
 
@@ -19,12 +19,11 @@ GitHub: <https://github.com/Zhenghao-Wen/CourtStorm>
 - **动作包**：轻点投篮假投、`V`/技巧键做后撤步或欧洲步、传球给切入队友自动空中接力；配合变向、护球、急停、起跳投篮与跟随动作。扣篮得分后触发专属双手挂筐：角色移动到篮下、双手抓筐、身体悬垂并摆动双腿，随后落地。
 - **防守操控**：按住 `F`/干扰按钮举手干扰投篮，球出手后继续按住可卡位抢篮板；按 `V` 站定造进攻犯规（带球撞人）。AI 也会举手干扰和卡位。
 - **规则补全**：5 秒发球违例、进攻犯规、干扰球、干扰投篮、卡位篮板；原有的 24 秒、14 秒、3 秒、8 秒、回场、出界和罚球继续生效。
-- **更流畅的骨骼动画**：在腰椎之外加入颈部与手腕关节，跑动时胯/肩反向扭转、切入侧倾、手臂/头部惯性、不同关节阻尼延迟，以及投篮抖腕跟随、传球拨腕、运球护球、落地缓冲和防守手部动作，减少整体像一块木板转动的僵硬感。
-- **角色细节**：新增眼睛高光、眨眼、嘴部动作、眉/胡须、卷发/辫发/寸头变化、不同身高与力量形成的体型差异；手掌加入指节轮廓，球衣下摆会随速度与变向产生轻微布料摆动，腿部与短裤随跑动骨骼摆动。
+- **二次元动画表现**：Vivi 的 VRoid 原始骨架包含手指、肩部/上胸等细分关节；游戏驱动躯干、肩、臂、手、腿和脚的主轴关节，保留原始手指与头发姿态，配合 MToon 卡通描边；CMU 与程序化动作在 VRM 骨架上融合出投篮、运球、防守、上篮与挂筐动作。
 - **动作变化**：运球会根据转向幅度触发体前变向、背后运球或胯下运球；三种庆祝动作、投篮抖腕、传球拨腕、防守举手和落地缓冲会根据动作状态组合。
-- **真实球员模型**：使用 vinish.dev 的 1.99m 篮球运动员 GLB（16,696 三角面、17 骨骼、独立球衣/球鞋/皮肤/头发材质），10 名球员各自复制骨架并切换主客队球衣、饰边、球鞋、肤色和发型颜色；模型自带的篮球被隐藏，游戏里使用同一颗物理篮球。
-- **真实 locomotion**：无球的进攻球员直接使用模型自带的 Idle / Walk / Run 动作，修复了此前 CMU 重定向在行走时出现的猎奇步态；持球、防守、投篮、上篮和其他动作仍由程序化 + CMU 动捕驱动，并通过关节旋转增量镜像到真实模型上。
-- **CMU 篮球动捕**：从 CMU Graphics Lab Motion Capture Database 获取并本地打包 8 段篮球动捕（待机、行走、奔跑、体前/背后运球、防守滑步、急停跳投、上篮），程序化骨架仍负责动作、球权锚点与绿窗判定，真实球员模型负责外观并镜像关节。跳投在蓄力阶段使用程序化双掌收球姿势，起跳最高点按绿窗对齐；CMU 动捕只接管出手后的下肢/落地阶段，避免上半身和球权锚点错位。
+- **二次元球员（Vivi / AvatarSample_E）**：使用 VRoid Project 的 CC0 示例角色 Vivi 的 VRM 模型，101 根原始骨骼、MToon 卡通材质与完整面部/眼睛/头发。10 名球员各自复制骨架，主队换红色、客队换青色（MToon litFactor + 扁平贴图，保留卡通描边/头发/脸部）；球鞋跟随“外观定制”设置，身高仍随名单变化。
+- **VRM 篮球动作重定向**：程序化 31 关节骨架继续担任“动作大脑”，每帧把髋、脊柱、胸腔、肩、臂、腿的旋转与四肢方向重定向到 Vivi 的 VRM 原始骨架；针对 VRM 的 T-pose 做了静止姿态校正。CMU 的待机、行走、奔跑、体前/背后运球、防守滑步、急停跳投、上篮全部在这套二次元骨架上播放，扣篮挂筐、传球、盖帽、投篮蓄力等仍由程序化动作实时驱动。
+- **CMU 篮球动捕**：从 CMU Graphics Lab Motion Capture Database 获取并本地打包 8 段篮球动捕（待机、行走、奔跑、体前/背后运球、防守滑步、急停跳投、上篮），程序化骨架负责动作融合、球权锚点与绿窗判定，Vivi 的 VRM 模型负责外观并镜像关节。跳投在蓄力阶段使用程序化双掌收球姿势，起跳最高点按绿窗对齐；CMU 动捕只接管出手后的下肢/落地阶段，避免上半身和球权锚点错位。
 - **光影与性能分级**：极致画质加入克制的 Bloom、冷色轮廓光、更丰富的环境反射与 4× MSAA；中/高画质使用 2×/4× MSAA，渲染分辨率保持接近屏幕原生，避免画面发糊或像素化。
 - **完整比赛规则**：24 秒进攻、14 秒前场篮板、3 秒禁区、8 秒推进、回场、出界、投篮犯规、团队犯规加罚、2+1、罚球、节间休息、加时赛、压哨球判定。发球后必须先传球，发球人不能直接投篮。
 - **篮球物理**：弹道投篮、篮筐/篮板碰撞、地板反弹、松散球争抢、传球拦截、盖帽改变球路、篮网摆动。投篮不中会优先打板或打铁弹回场内，明显降低直接飞出底线的概率，篮板更容易被内线抢到。
@@ -44,17 +43,17 @@ GitHub: <https://github.com/Zhenghao-Wen/CourtStorm>
 | --- | --- |
 | ![gameplay](docs/screenshots/gameplay.jpg) | ![charge](docs/screenshots/charge.jpg) |
 
-| 后撤步技巧 | 高光回放 |
+| CMU 行走 / 跑动 | 高光回放 |
 | --- | --- |
-| ![skills](docs/screenshots/skills.jpg) | ![replay](docs/screenshots/replay.jpg) |
+| ![walk](docs/screenshots/walk.jpg) | ![replay](docs/screenshots/replay.jpg) |
 
 | 外观定制 | 中场表演 |
 | --- | --- |
 | ![appearance](docs/screenshots/appearance.jpg) | ![halftime](docs/screenshots/halftime.jpg) |
 
-| 真实球员模型 | 光影与画质 |
+| 二次元球员 Vivi | 光影与画质 |
 | --- | --- |
-| ![realistic](docs/screenshots/realistic.jpg) | ![lighting](docs/screenshots/lighting.jpg) |
+| ![anime](docs/screenshots/anime.jpg) | ![lighting](docs/screenshots/lighting.jpg) |
 
 | CMU 动捕重定向 | 扣篮挂筐 |
 | --- | --- |
@@ -161,7 +160,7 @@ npm run preview      # 预览构建产物
 │  ├─ world/
 │  │  ├─ Player.js             程序化球员骨架与动作
 │  │  ├─ Mocap.js              CMU 动捕 GLB 加载、采样与关节方向重定向
-│  │  ├─ PlayerModel.js        vinish 真实球员 GLB、球衣换色与骨架镜像
+│  │  ├─ PlayerModel.js        VRoid Vivi VRM、MToon 换色与 VRM 骨架镜像
 │  │  ├─ Ball.js               篮球物理、投篮/传球/碰撞、轨迹
 │  │  ├─ Court.js              地板、篮架、裁判
 │  │  ├─ Hoop.js               篮板、篮筐、动态球网、投篮计时器
@@ -169,7 +168,7 @@ npm run preview      # 预览构建产物
 │  │  └─ Textures.js           所有 Canvas 程序化贴图
 │  └─ utils/math.js            数学、阻尼、随机数
 ├─ tests/                      隐藏桌面 Playwright 测试
-├─ public/assets/models/      vinish.dev 真实篮球运动员 GLB
+├─ public/assets/models/      VRoid Vivi VRM（CC0）
 ├─ public/assets/mocap/       本地 CMU 篮球动捕 GLB（骨架与动作）
 ├─ docs/screenshots/           README 截图
 ├─ start.bat / dev.bat / start.sh
@@ -177,7 +176,7 @@ npm run preview      # 预览构建产物
 └─ package.json
 ```
 
-所有球场/球馆贴图（木地板、球场线、篮球皮革、LED 广告、冠军旗帜、观众席）均由 `CanvasTexture` 在启动时绘制。球员网格来自 vinish.dev 的真实篮球运动员 GLB；程序化 31 关节 CMU 采样骨架仍作为动画大脑，每帧把肩、肘、腕、髋、膝、踝、躯干等关节的旋转增量镜像到 17 骨骼的真实模型；无球进攻时直接播放模型自带的 Idle/Walk/Run。
+所有球场/球馆贴图（木地板、球场线、篮球皮革、LED 广告、冠军旗帜、观众席）均由 `CanvasTexture` 在启动时绘制。球员网格来自 VRoid Project 的 CC0 二次元角色 Vivi 的 VRM；程序化 31 关节采样骨架仍作为动画大脑，每帧把肩、肘、腕、髋、膝、踝、躯干等关节的旋转增量与肢体方向镜像到 101 骨骼的 VRM 原始骨架，并保留 MToon 卡通渲染。
 
 ## 测试
 
@@ -211,8 +210,8 @@ npm test
 - 扣篮得分后的双手挂筐动画
 - CMU 动捕包加载、10 名球员的重定向骨架、持球/防守/投篮动捕状态
 - 极致画质 Bloom 与中/高画质 MSAA
-- 角色细节、布料摆动、外观球衣预览
-- vinish 真实球员模型加载、10 套换色球衣、原生 Walk/Run 行走
+- 外观球衣/球鞋换色预览
+- Vivi VRM 加载、10 名球员骨架克隆、主客队红/青 MToon 换色、CMU 行走/篮球动作重定向
 - 手机横屏触屏摇杆和按钮
 
 截图输出到 `test-output/e2e-*.png`。README 截图来自实际游戏画面；开发时的 `tests/showcase2.mjs` 可重新生成展示图。
@@ -227,13 +226,15 @@ npm test
 
 移动端默认使用“均衡”；如果帧率不足，可在菜单切到“流畅”。比赛中按 `C` 在第三人称跟随 / 高空俯视之间切换。
 
-## 球员模型与许可
+## 二次元球员模型与许可
 
-球员外观来自 vinish.dev 的免费模型 [Basketball Player](https://vinish.dev/free-3d-models/athletes)，使用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可，可商用但必须署名：
+球员外观使用 **Vivi（VRoid Project 的 AvatarSample_E）**，它是 VRoid 官方示例中采用 **CC0 1.0** 的模型（版权已放弃，可自由使用、修改、商用，无需署名；这里仍主动致谢）。原始文件来自 [madjin/vrm-samples 的 Vivi.vrm](https://github.com/madjin/vrm-samples/blob/e16eb187100149a315ad92c3c9968f1d5baa6c7d/vroid/beta/Vivi.vrm)。
 
-> "Basketball Player" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0.
-
-本项目对模型进行了运行时换色（球衣、饰边、球鞋、肤色、头发）、隐藏模型自带篮球，并替换了动作驱动层。原始文件位于 `public/assets/models/basketball-player.glb`，说明见 `public/assets/models/README.md`。
+- 模型：`public/assets/models/vivi.vrm`（VRM 0.x，101 根原始骨骼，MToon 卡通材质）
+- 运行时适配：克隆 VRM 原始骨架；用 MToon `litFactor` 与白色贴图把裙装换为主队红/客队青；球鞋跟随外观设置；保留头发、面部和描边材质
+- 动作：CMU 与程序化动作在 VRM 原始骨架上重定向（见上）
+- 加载：`@pixiv/three-vrm`（MIT）读取 VRM 与 MToon；`SkeletonUtils.clone` 克隆骨架
+- 说明：`public/assets/models/README.md`
 
 ## 动捕数据与许可
 
@@ -252,12 +253,13 @@ CMU 数据免费用于研究和商业产品，但不得直接转售数据本身�
 
 ## 开源协议
 
-本项目代码采用 **MIT License**，详见 [LICENSE](LICENSE)。你可以自由使用、修改、分发和商用，只需保留版权声明。球员模型适用 vinish.dev 的 CC BY 4.0 许可；CMU 动捕数据适用其自身的 CMU Mocap 许可，详见上文与 `public/assets/*/README.md`。球队、球员姓名、球馆名称均为虚构。
+本项目代码采用 **MIT License**，详见 [LICENSE](LICENSE)。你可以自由使用、修改、分发和商用，只需保留版权声明。二次元球员模型 Vivi / AvatarSample_E 为 CC0 1.0；CMU 动捕数据适用其自身的 CMU Mocap 许可，详见上文与 `public/assets/*/README.md`。球队、球员姓名、球馆名称均为虚构。
 
 ### 依赖
 
 - [Three.js](https://threejs.org/) — MIT
 - [Vite](https://vitejs.dev/) — MIT
+- [@pixiv/three-vrm](https://github.com/pixiv/three-vrm) — MIT（VRM / MToon 加载）
 - [Playwright](https://playwright.dev/)（仅测试）— Apache-2.0
 
 感谢所有开源作者。**COURTSTORM · 风暴篮球** — Make some noise.

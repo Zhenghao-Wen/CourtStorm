@@ -643,7 +643,7 @@ export class Player {
     this.chevron.visible = false;
     this.scene.add(this.chevron);
     this.initMocap();
-    if (this.modelSource) this.visual = new PlayerVisual(this.modelSource, this);
+    if (this.modelSource) this.visual = new PlayerVisual(this.modelSource[this.team.id] || this.modelSource, this);
   }
 
   // -------------------------------------------------------------------------

@@ -1,106 +1,236 @@
-// Realistic free basketball player mesh ("Basketball Player" by vinish.dev,
-// CC BY 4.0). The visual mesh is skinned to a 17-bone skeleton; the existing
-// procedural rig remains the gameplay/animation rig and its joint rotation
-// deltas are mirrored onto this skeleton every frame.
+// Anime-style players: the CC0 VRoid sample avatar Vivi (AvatarSample_E).
+// It is a VRM 0.x humanoid avatar. The game's procedural rig stays as the
+// animation brain and its joint deltas/directions are mirrored onto the VRM
+// raw skeleton; no second animation mixer is needed.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 
-const MODEL_URL = '/assets/models/basketball-player.glb';
+const MODEL_URL = '/assets/models/vivi.vrm';
+
 const _qRoot = new THREE.Quaternion();
 const _qInv = new THREE.Quaternion();
-const _qDelta = new THREE.Quaternion();
 const _qGroup = new THREE.Quaternion();
 const _qParent = new THREE.Quaternion();
-const _qDesired = new THREE.Quaternion();
 const _qAlign = new THREE.Quaternion();
 const _posA = new THREE.Vector3();
 const _posB = new THREE.Vector3();
 
+// A flat white multiply texture lets MToon's litFactor show the team's real
+// uniform colour instead of multiplying it into an already-coloured outfit.
+const WHITE_TEX = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+WHITE_TEX.needsUpdate = true;
+
 export async function loadPlayerModel() {
-  const gltf = await new GLTFLoader().loadAsync(MODEL_URL);
-  return { base: gltf.scene, clips: gltf.animations || [] };
+  const loader = new GLTFLoader();
+  loader.register((parser) => new VRMLoaderPlugin(parser));
+  const gltf = await loader.loadAsync(MODEL_URL);
+  const vrm = gltf.userData.vrm;
+  VRMUtils.removeUnnecessaryVertices(gltf.scene);
+  VRMUtils.combineSkeletons(gltf.scene);
+  VRMUtils.rotateVRM0(vrm);
+  const scene = vrm.scene;
+  // We drive the raw skeleton directly, so VRM's spring-collider and
+  // expression helper nodes are unnecessary. They also contain custom
+  // updateWorldMatrix hooks that do not survive SkeletonUtils.clone.
+  const helpers = [];
+  scene.traverse((o) => {
+    // Structural checks survive production minification (class names do not).
+    if ((o.colliderMatrix && o.shape) || o.expressionName) helpers.push(o);
+  });
+  for (const o of helpers) o.parent?.remove(o);
+  scene.updateMatrixWorld(true);
+  const human = {};
+  for (const boneName of [
+    'hips',
+    'spine',
+    'chest',
+    'upperChest',
+    'neck',
+    'head',
+    'leftShoulder',
+    'rightShoulder',
+    'leftUpperArm',
+    'leftLowerArm',
+    'leftHand',
+    'rightUpperArm',
+    'rightLowerArm',
+    'rightHand',
+    'leftUpperLeg',
+    'leftLowerLeg',
+    'leftFoot',
+    'rightUpperLeg',
+    'rightLowerLeg',
+    'rightFoot',
+  ]) {
+    const b = vrm.humanoid?.getRawBoneNode(boneName);
+    if (b) human[boneName] = b.name;
+  }
+  const box = new THREE.Box3().setFromObject(scene);
+  const height = Math.max(0.5, box.max.y - box.min.y);
+  const data = { scene, human, height };
+  return { home: data, away: data };
 }
 
 export class PlayerVisual {
-  constructor(system, player) {
+  constructor(source, player) {
+    this.source = source;
     this.player = player;
-    this.clips = system.clips || [];
-    this.model = cloneSkeleton(system.base);
-    this.mixer = new THREE.AnimationMixer(this.model);
-    this.nativeActions = {};
-    this.nativeKey = null;
-    this.nativeActive = false;
+    this.model = cloneSkeleton(source.scene);
     this.materials = {};
-    this.kit = null;
-    this.meshes = [];
+    this.clothMaterials = [];
     this.bones = {};
     this.restQ = {};
     this.restP = {};
     this.sourceMap = {};
-    this.parentNames = {};
+    this.limbBones = [];
+    this.kit = null;
 
     this.model.traverse((o) => {
       if (o.isBone) {
         this.bones[o.name] = o;
-        this.restQ[o.name] = o.getWorldQuaternion(new THREE.Quaternion());
-        this.restP[o.name] = o.getWorldPosition(new THREE.Vector3());
       }
-    });
-    const armature = this.model.getObjectByName('Armature');
-    this.armatureRestQ = armature
-      ? armature.getWorldQuaternion(new THREE.Quaternion())
-      : new THREE.Quaternion();
-
-    this.model.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
       o.receiveShadow = true;
       o.frustumCulled = false;
-      const source = Array.isArray(o.material) ? o.material : [o.material];
-      const cloned = source.map((m) => {
+      const sourceMats = Array.isArray(o.material) ? o.material : [o.material];
+      const cloned = sourceMats.map((m) => {
         const copy = m.clone();
         copy.name = m.name;
+        // Share textures, but let every player own its uniform/shoe colours.
         this.materials[m.name] = copy;
-        if (m.name === 'Ball_Orange' || m.name === 'Seam_Black') {
-          copy.visible = false;
-          copy.transparent = true;
-          copy.opacity = 0;
-          copy.colorWrite = false;
-          copy.depthWrite = false;
-        }
         return copy;
       });
       o.material = Array.isArray(o.material) ? cloned : cloned[0];
-      this.meshes.push(o);
     });
 
-    // Model is 1.99m tall; target the same visual height as the game's 1.95m
-    // reference player. The player's own heightScale is applied by Player.root.
-    this.model.scale.setScalar(0.94);
+    this.source.height = this.source.height || 1.6;
+    const s = 1.86 / this.source.height;
+    this.model.scale.setScalar(s);
     this.model.position.y = 0;
     player.root.add(this.model);
     player.body.visible = false;
 
-    this.setAppearance();
     this.buildBoneMap();
+    this.setAppearance();
     this.update();
   }
 
-  setAppearance() {
+  rawName(key) {
+    return this.source.human[key];
+  }
+
+  buildBoneMap() {
     const p = this.player;
+    const raw = (key) => this.rawName(key);
+    const map = {};
+    const add = (key, group) => {
+      const name = raw(key);
+      if (name && this.bones[name]) map[name] = group;
+    };
+    add('hips', p.hips);
+    add('spine', p.spine);
+    add('chest', p.torso);
+    add('upperChest', p.torso);
+    add('neck', p.neck);
+    add('head', p.headGroup);
+    add('leftShoulder', p.torso);
+    add('rightShoulder', p.torso);
+
+    const centerX = this.bones[raw('hips')]?.position.x || 0;
+    const hipNode = this.bones[raw('hips')];
+    const hipWorld = new THREE.Vector3();
+    if (hipNode) hipNode.getWorldPosition(hipWorld);
+    const hipX = hipWorld.x || centerX;
+    this.sideSources = {};
+    for (const [key, sideName] of [
+      ['left', 'L'],
+      ['right', 'R'],
+    ]) {
+      const upper = this.bones[raw(key + 'UpperArm')];
+      const upperPos = new THREE.Vector3();
+      upper?.getWorldPosition(upperPos);
+      const sourceArm = upperPos.x > hipX ? p.armR : p.armL;
+      const legNode = this.bones[raw(key + 'UpperLeg')];
+      const legPos = new THREE.Vector3();
+      legNode?.getWorldPosition(legPos);
+      const sourceLeg = legPos.x > hipX ? p.legR : p.legL;
+      this.sideSources[sideName] = { arm: sourceArm, leg: sourceLeg };
+      add(key + 'UpperArm', sourceArm.shoulder);
+      add(key + 'LowerArm', sourceArm.elbow);
+      add(key + 'Hand', sourceArm.hand);
+      add(key + 'UpperLeg', sourceLeg.hip);
+      add(key + 'LowerLeg', sourceLeg.knee);
+      add(key + 'Foot', sourceLeg.ankle);
+    }
+    this.sourceMap = map;
+
+    this.model.updateMatrixWorld(true);
+    for (const name of Object.keys(this.bones)) {
+      const b = this.bones[name];
+      this.restQ[name] = b.getWorldQuaternion(new THREE.Quaternion());
+      this.restP[name] = b.getWorldPosition(new THREE.Vector3());
+    }
+
+    // Rest-pose-corrected limb targets. VRM raw skeletons rest in a T-pose;
+    // the procedural rig rests with arms down, so aligning limb child
+    // directions avoids an A/T-pose offset.
+    for (const sideName of ['L', 'R']) {
+      const src = this.sideSources[sideName];
+      const prefix = sideName === 'L' ? 'left' : 'right';
+      const items = [
+        { target: raw(prefix + 'UpperArm'), child: raw(prefix + 'LowerArm'), group: src.arm.shoulder, childGroup: src.arm.elbow },
+        { target: raw(prefix + 'LowerArm'), child: raw(prefix + 'Hand'), group: src.arm.elbow, childGroup: src.arm.hand },
+        { target: raw(prefix + 'UpperLeg'), child: raw(prefix + 'LowerLeg'), group: src.leg.hip, childGroup: src.leg.knee },
+        { target: raw(prefix + 'LowerLeg'), child: raw(prefix + 'Foot'), group: src.leg.knee, childGroup: src.leg.ankle },
+      ];
+      for (const item of items) {
+        if (!item.target || !item.child || !this.restP[item.target] || !this.restP[item.child]) continue;
+        item.restDir = this.restP[item.child].clone().sub(this.restP[item.target]).normalize();
+        this.limbBones.push(item);
+      }
+    }
+  }
+
+  paint(m, hex, flatten = false) {
+    if (!m) return;
+    m.color?.setHex?.(hex);
+    // MToon stores its visible material colour in these uniforms.
+    m.uniforms?.litFactor?.value?.setHex?.(hex);
+    if (flatten) {
+      // Remove the source outfit's green/white pattern from the multiply
+      // slot, so red and cyan kits read as actual team colours in-game.
+      if (m.uniforms?.map) m.uniforms.map.value = WHITE_TEX;
+      if ('map' in m) m.map = WHITE_TEX;
+    }
+  }
+
+  setAppearance() {
     const mat = this.materials;
-    if (mat.Skin_5 && p.skinColor != null) mat.Skin_5.color.setHex(p.skinColor);
-    if (mat.Hair_Black && p.hairTone != null) mat.Hair_Black.color.setHex(p.hairTone);
+    const p = this.player;
     const kit = this.kit || { jersey: p.team.jersey, shorts: p.team.shorts, trim: p.team.trim };
-    if (mat.Kit_Purple) mat.Kit_Purple.color.setHex(kit.jersey);
-    if (mat.Kit_Gold) mat.Kit_Gold.color.setHex(kit.trim);
-    if (mat.Band_White) mat.Band_White.color.setHex(kit.trim);
-    if (mat.Sock_White) mat.Sock_White.color.setHex(0xf3f5f9);
     const shoe = p.shoeColor != null ? p.shoeColor : 0xf0f2f6;
-    if (mat.Sneaker_White) mat.Sneaker_White.color.setHex(shoe);
-    if (mat.Sole_White) mat.Sole_White.color.setHex(shoe);
-    if (mat.Sole_Black) mat.Sole_Black.color.setHex(0x0d1015);
+    const cloth = [];
+    const isAway = p.team.id === 'away';
+    for (const [name, m] of Object.entries(mat)) {
+      if (name.includes('(Outline)')) continue;
+      if (name.includes('_Shoes_')) {
+        this.paint(m, shoe, true);
+        cloth.push(m);
+      } else if (name.includes('_Bottoms_')) {
+        this.paint(m, kit.shorts, true);
+        cloth.push(m);
+      } else if (name.includes('_Tops_') || name.includes('_CLOTH')) {
+        // The away anime outfit is tinted with the bright team trim so the
+        // two sides read clearly; the home side uses the primary jersey colour.
+        this.paint(m, isAway ? kit.trim : kit.jersey, true);
+        cloth.push(m);
+      }
+    }
+    // Hair and skin stay textured; this keeps VRoid's anime face/eyes intact.
+    this.clothMaterials = cloth;
   }
 
   setKit(kit, shoeColor) {
@@ -109,146 +239,23 @@ export class PlayerVisual {
     this.setAppearance();
   }
 
-  buildBoneMap() {
-    const p = this.player;
-    const m = {
-      Hips: p.hips,
-      Spine: p.spine,
-      Chest: p.torso,
-      Neck: p.neck,
-      Head: p.headGroup,
-    };
-    if (this.model.getObjectByName('Hips')) {
-      this.parentNames = {
-        Hips: 'Armature',
-        Spine: 'Hips',
-        Chest: 'Spine',
-        Neck: 'Chest',
-        Head: 'Neck',
-      };
-    }
-    const centerX = this.restP.Hips?.x ?? 0;
-    this.sideSources = {};
-    for (const side of ['L', 'R']) {
-      const upper = 'UpperArm_' + side;
-      const sourceArm =
-        (this.restP[upper]?.x ?? centerX) > centerX ? p.armR : p.armL;
-      m[upper] = sourceArm.shoulder;
-      m['LowerArm_' + side] = sourceArm.elbow;
-      m['Hand_' + side] = sourceArm.hand;
-      this.parentNames[upper] = 'Chest';
-      this.parentNames['LowerArm_' + side] = upper;
-      this.parentNames['Hand_' + side] = 'LowerArm_' + side;
-
-      this.sideSources[side] = { arm: sourceArm, leg: null };
-      const upperLeg = 'UpperLeg_' + side;
-      const sourceLeg =
-        (this.restP[upperLeg]?.x ?? centerX) > centerX ? p.legR : p.legL;
-      this.sideSources[side].leg = sourceLeg;
-      m[upperLeg] = sourceLeg.hip;
-      m['LowerLeg_' + side] = sourceLeg.knee;
-      m['Foot_' + side] = sourceLeg.ankle;
-      this.parentNames[upperLeg] = 'Hips';
-      this.parentNames['LowerLeg_' + side] = upperLeg;
-      this.parentNames['Foot_' + side] = 'LowerLeg_' + side;
-    }
-    this.sourceMap = m;
-    // Limb bones need rest-pose correction because the realistic model rests
-    // in an A-pose while the procedural source rests with arms down. Align
-    // each limb's child direction instead of copying raw local rotations.
-    this.limbBones = [];
-    for (const side of ['L', 'R']) {
-      const armSource = this.sideSources[side].arm;
-      const legSource = this.sideSources[side].leg;
-      this.limbBones.push(
-        { target: 'UpperArm_' + side, child: 'LowerArm_' + side, group: armSource?.shoulder, childGroup: armSource?.elbow },
-        { target: 'LowerArm_' + side, child: 'Hand_' + side, group: armSource?.elbow, childGroup: armSource?.hand },
-        { target: 'UpperLeg_' + side, child: 'LowerLeg_' + side, group: legSource?.hip, childGroup: legSource?.knee },
-        { target: 'LowerLeg_' + side, child: 'Foot_' + side, group: legSource?.knee, childGroup: legSource?.ankle }
-      );
-    }
-    for (const item of this.limbBones) {
-      if (!item.group || !item.childGroup) continue;
-      item.restDir = this.restP[item.child]
-        ? this.restP[item.child].clone().sub(this.restP[item.target]).normalize()
-        : new THREE.Vector3(0, -1, 0);
-    }
-  }
-
-  nativeClipFor(speed) {
-    if (speed > 3.1) return 'Run';
-    if (speed > 0.55) return 'Walk';
-    return 'Idle';
-  }
-
-  updateNative(game, dt) {
-    const p = this.player;
-    const key = this.nativeClipFor(p.speed);
-    if (!this.nativeActions[key]) {
-      const clip = this.clips.find((c) => c.name === key || c.name.endsWith(key));
-      if (!clip) return false;
-      const action = this.mixer.clipAction(clip);
-      action.setLoop(THREE.LoopRepeat, Infinity);
-      this.nativeActions[key] = action;
-    }
-    const action = this.nativeActions[key];
-    if (this.nativeKey !== key) {
-      const prev = this.nativeKey ? this.nativeActions[this.nativeKey] : null;
-      action.reset();
-      action.play();
-      if (prev) action.crossFadeFrom(prev, 0.18, false);
-      this.nativeKey = key;
-    }
-    action.timeScale =
-      key === 'Run' ? Math.min(1.5, 0.65 + p.speed / 5.5) : key === 'Walk' ? Math.min(1.4, 0.65 + p.speed / 2.8) : 1;
-    this.model.position.y = 0;
-    this.mixer.update(dt);
-    this.model.updateMatrixWorld(true);
-    this.nativeActive = true;
-    return true;
-  }
-
-  update(game, dt = 0.016) {
+  update() {
     const p = this.player;
     if (!p.root) return;
-    const native = game && game.state === 'live' && !p.hasBall && !p.action && p.state === 'idle';
-    if (native) {
-      if (!this.nativeActive) {
-        this.mixer.stopAllAction();
-        this.nativeKey = null;
-        this.nativeActive = true;
-      }
-      if (this.updateNative(game, dt)) return;
-    }
-    if (this.nativeActive) {
-      this.mixer.stopAllAction();
-      this.nativeActive = false;
-      this.nativeKey = null;
-    }
-    this.updateManual();
-  }
-
-  updateManual() {
-    const p = this.player;
-    if (!p.root) return;
-    if (this.model.parent !== p.root) return;
     this.model.position.y = p.body.position.y;
     p.root.updateWorldMatrix(true, true);
     p.root.getWorldQuaternion(_qRoot);
     _qInv.copy(_qRoot).invert();
 
-    // Delta from each procedural joint's rest orientation (identity at the
-    // model's A-pose) to its current root-local orientation.
     const desired = {};
     for (const [targetName, group] of Object.entries(this.sourceMap)) {
       if (!group || !this.restQ[targetName]) continue;
       group.getWorldQuaternion(_qGroup).premultiply(_qInv);
       desired[targetName] = _qGroup.clone().multiply(this.restQ[targetName]);
     }
+
     for (const item of this.limbBones) {
       if (!item.group || !item.childGroup || !item.restDir) continue;
-      _posA.set(0, 0, 0);
-      _posB.set(0, 0, 0);
       item.group.getWorldPosition(_posA);
       item.childGroup.getWorldPosition(_posB);
       _posB.sub(_posA).applyQuaternion(_qInv).normalize();
@@ -256,34 +263,25 @@ export class PlayerVisual {
       desired[item.target] = _qAlign.clone().multiply(this.restQ[item.target]);
     }
 
-    // Root of the target skeleton (Armature) is never rotated.
     for (const [targetName, qWant] of Object.entries(desired)) {
       const bone = this.bones[targetName];
       if (!bone) continue;
       const parentName = bone.parent?.name;
       if (parentName && desired[parentName]) {
         _qParent.copy(desired[parentName]);
-      } else if (parentName === 'Armature') {
-        _qParent.copy(this.armatureRestQ);
+      } else if (parentName && this.restQ[parentName]) {
+        _qParent.copy(this.restQ[parentName]);
       } else {
-        _qParent.copy(this.restQ[parentName] || this.armatureRestQ);
+        _qParent.identity();
       }
       _qParent.invert();
       bone.quaternion.copy(_qParent).multiply(qWant);
     }
-
     this.model.updateMatrixWorld(true);
   }
 
   dispose() {
-    this.mixer?.stopAllAction();
-    this.mixer?.uncacheRoot(this.model);
     this.model.parent?.remove(this.model);
-    for (const m of Object.values(this.materials)) {
-      m.dispose?.();
-    }
-    this.model.traverse((o) => {
-      if (o.isMesh) o.geometry?.dispose?.();
-    });
+    for (const m of Object.values(this.materials)) m.dispose?.();
   }
 }

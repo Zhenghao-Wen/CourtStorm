@@ -26,5 +26,6 @@ but the data itself may not be resold directly, even in converted form. See the
 Only the skeleton and animation channels are shipped; the demo character mesh
 is not used. `src/world/Mocap.js` samples these skeletons in the browser and
 applies their joint directions to the procedural CourtStorm rig, which is then
-mirrored onto the realistic 17-bone player mesh in `src/world/PlayerModel.js`.
-Off-ball Walk/Run/Idle locomotion uses the realistic mesh's own clips.
+mirrored onto the 101-bone VRoid Vivi VRM in `src/world/PlayerModel.js`.
+Idle, Walk, Run, dribble, defensive slide, jump-shot and layup clips all drive
+the anime skeleton.
